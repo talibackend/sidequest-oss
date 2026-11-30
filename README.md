@@ -8,8 +8,8 @@ sideQuest runs one local daemon and exposes it through three views:
 - an interactive terminal view (`sidequest-mcp tui`);
 - a lightweight local web view (`sidequest-mcp web`).
 
-It uses [OpenVisio MCP](https://www.npmjs.com/package/@openvisio/mcp) for codebase intelligence and
-never indexes the repository itself.
+It uses [OpenVisio](https://www.npmjs.com/package/openvisio) (`openvisio mcp`) for codebase
+intelligence and never indexes the repository itself.
 
 > **Status:** `0.1.0` release candidate. All planned phases 0–7 are implemented locally: domain,
 > OpenVisio intelligence, recommendation engine, MCP agent view, TUI, web view with the arcade, and
@@ -52,9 +52,34 @@ Connect an MCP client to `npx sidequest-mcp` (stdio). The bridge auto-starts the
 | `sidequest-mcp daemon` | Local daemon in the foreground          |
 | `sidequest-mcp tui`    | Terminal view                           |
 | `sidequest-mcp web`    | Print/open the local web view link      |
+| `sidequest-mcp quests` | Print recommended quests and a web link |
 | `sidequest-mcp status` | Daemon, session, and OpenVisio health   |
 | `sidequest-mcp doctor` | Diagnose daemon and OpenVisio           |
 | `sidequest-mcp init`   | Write/show an example MCP client config |
+| `sidequest-mcp hook`   | Feed a harness lifecycle event          |
+
+## Automatic triggering
+
+MCP cannot call a tool on its own, so sideQuest stays passive until a harness
+tells it that agent work started. The `hook` command is that signal. It is
+idempotent, scoped to the reporting agent task, and fails soft so a broken hook
+never breaks the agent.
+
+```bash
+# Reads optional JSON on stdin and maps to start/update/end/alert actions.
+echo '{"agentTaskId":"ses_123","taskSummary":"Refactor the parser"}' \
+  | sidequest-mcp hook session-start --workspace "$PWD"
+sidequest-mcp hook session-idle --workspace "$PWD"
+sidequest-mcp hook session-end --workspace "$PWD"
+```
+
+Events: `session-start`, `working`, `heartbeat`, `tool`, `waiting`,
+`permission`, `session-idle`, `session-end`, `alert`.
+
+The daemon refreshes recommendations from `ensure_wait` signals, so hooks get
+the same behavior as the MCP tools. An [`OpenCode
+plugin`](./integrations/opencode/README.md) is included as a reference
+integration.
 
 Client examples:
 

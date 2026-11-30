@@ -1,0 +1,4 @@
+8 language(s) across 145 files, 16518 loc:
+  typescript     99 file(s)     12485 loc
+  javascript     16 file(s)      2227 loc
+  markdown        5 file(s)       647 loc

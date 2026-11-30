@@ -1,0 +1,4 @@
+async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>  @src/daemon/server.ts:799-801
+export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle> {
+  return Daemon.start(options);
+}

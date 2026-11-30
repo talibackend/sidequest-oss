@@ -1,0 +1,4 @@
+# hotspots — load-bearing × recently-changed (139 files touched)
+  src/shared/schema.ts  (centrality 1.00, 2 commits)  @src/shared/schema.ts:1
+  src/shared/errors.ts  (centrality 0.44, 1 commits)  @src/shared/errors.ts:1
+  src/intelligence/port.ts  (centrality 0.19, 2 commits)  @src/intelligence/port.ts:1

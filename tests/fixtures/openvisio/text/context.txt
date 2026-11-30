@@ -1,0 +1,23 @@
+# context for: hook ingestion and opencode plugin
+
+
+## Most relevant files (task-ranked)
+# sidequest-oss — skeleton (145 files, 940 import edges)
+
+src/hooks/ingest.ts  (typescript, 127 loc)
+  · const HOOK_EVENTS = [  @src/hooks/ingest.ts:16
+  · function actionForHook(  @src/hooks/ingest.ts:75
+
+integrations/opencode/index.ts  (typescript, 170 loc)
+    interface SidequestOptions  @integrations/opencode/index.ts:25
+
+## Key neighborhoods (import structure)
+# neighborhood of src/hooks/ingest.ts (depth 1, 2 files)
+
+[CENTER] src/hooks/ingest.ts  (typescript, 127 loc)
+  · const HOOK_EVENTS = [  @src/hooks/ingest.ts:16
+
+[dependency] src/shared/schema.ts  (typescript, 483 loc)
+  · interface DaemonOptions  @src/daemon/server.ts:44
+
+— Every line carries a path:line anchor.

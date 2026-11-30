@@ -1,0 +1,7 @@
+# search: /TODO|FIXME/ — 3 match(es) in 2 file(s)
+
+src/intelligence/openvisio-adapter.ts  (typescript) — 2 hit(s)
+  38: const DEFAULT_MARKERS = ["TODO", "FIXME"];  (in DEFAULT_MARKERS)  @src/intelligence/openvisio-adapter.ts:38
+  124: const marker = stringField(item, ["marker", "match", "kind"]) ?? "TODO";  (in searchMarkers)  @src/intelligence/openvisio-adapter.ts:124
+src/recommend/metrics.ts  (typescript) — 1 hit(s)
+  91: return serialized.includes("FIXME");  @src/recommend/metrics.ts:91

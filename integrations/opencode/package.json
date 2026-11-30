@@ -1,0 +1,14 @@
+{
+  "name": "opencode-sidequest",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "OpenCode plugin that signals sideQuest from agent lifecycle events.",
+  "exports": {
+    ".": "./index.ts",
+    "./server": "./index.ts"
+  },
+  "peerDependencies": {
+    "@opencode/plugin": "*"
+  }
+}

@@ -41,6 +41,76 @@ describe("domain transitions (Phase 0 subset)", () => {
     expect(ended.summary).toContain("0 quest(s) completed");
   });
 
+  it("ensures a session idempotently and restarts for a new agent task", () => {
+    const clock = new ManualClock();
+    const first = applyAction(
+      createEmptyState(),
+      {
+        type: "ensure_wait",
+        input: { workspace, agentTaskId: "task-1", source: "hook" },
+      },
+      clock.now(),
+    );
+    expect(first.sessionStarted).toBe(true);
+    expect(first.state.session?.source).toBe("hook");
+    const sessionId = first.state.session?.id;
+
+    clock.advance(5_000);
+    const waiting = applyAction(
+      first.state,
+      {
+        type: "ensure_wait",
+        input: { workspace, agentTaskId: "task-1", status: "waiting_for_human" },
+      },
+      clock.now(),
+    );
+    expect(waiting.sessionStarted).toBeUndefined();
+    expect(waiting.state.session?.id).toBe(sessionId);
+    expect(waiting.state.session?.status).toBe("waiting_for_human");
+    expect(waiting.changed).toBe(true);
+
+    const repeated = applyAction(
+      waiting.state,
+      {
+        type: "ensure_wait",
+        input: { workspace, agentTaskId: "task-1", status: "waiting_for_human" },
+      },
+      clock.now(),
+    );
+    expect(repeated.changed).toBe(false);
+
+    const second = applyAction(
+      repeated.state,
+      { type: "ensure_wait", input: { workspace, agentTaskId: "task-2" } },
+      clock.now(),
+    );
+    expect(second.sessionStarted).toBe(true);
+    expect(second.state.session?.id).not.toBe(sessionId);
+  });
+
+  it("ignores an end signal for a stale agent task", () => {
+    const clock = new ManualClock();
+    const started = applyAction(
+      createEmptyState(),
+      { type: "ensure_wait", input: { workspace, agentTaskId: "task-1" } },
+      clock.now(),
+    );
+    const stale = applyAction(
+      started.state,
+      { type: "end_wait", input: { agentTaskId: "task-0" } },
+      clock.now(),
+    );
+    expect(stale.changed).toBe(false);
+    expect(stale.state.session).not.toBeNull();
+
+    const ended = applyAction(
+      stale.state,
+      { type: "end_wait", input: { agentTaskId: "task-1" } },
+      clock.now(),
+    );
+    expect(ended.state.session).toBeNull();
+  });
+
   it("rejects a second active session", () => {
     const clock = new ManualClock();
     const first = applyAction(

@@ -2,7 +2,8 @@ import { promises as fs } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { ensureDaemon } from "../../src/daemon/client.js";
+import { DaemonClient, ensureDaemon } from "../../src/daemon/client.js";
+import type { RuntimeFile } from "../../src/daemon/discovery.js";
 import { startDaemon, type DaemonHandle } from "../../src/daemon/server.js";
 import { SidequestError } from "../../src/shared/errors.js";
 import { workspaceHash } from "../../src/store/paths.js";
@@ -396,5 +397,45 @@ describe("daemon local API", () => {
     expect(restarted.port).not.toBe(9);
     const runtimeAfter = JSON.parse(await fs.readFile(runtimePath, "utf8")) as { pid: number };
     expect(runtimeAfter.pid).toBe(process.pid);
+  });
+
+  it("re-resolves the runtime file after a daemon restart or token rotation", async () => {
+    const temp = await createTempWorkspace();
+    cleanups.push(async () => temp.cleanup());
+    const first = await startDaemon({
+      home: temp.home,
+      workspace: temp.workspace,
+      intelligence: new FakeOpenVisio(),
+      probeOnStart: false,
+    });
+    const runtimePath = join(
+      temp.home,
+      "workspaces",
+      workspaceHash(first.workspace),
+      "runtime.json",
+    );
+    const staleClient = new DaemonClient(first.runtime, runtimePath);
+    expect((await staleClient.health()).status).toBe("ok");
+
+    await first.close();
+    const second = await startDaemon({
+      home: temp.home,
+      workspace: temp.workspace,
+      intelligence: new FakeOpenVisio(),
+      probeOnStart: false,
+    });
+    cleanups.push(second.close);
+
+    expect((await staleClient.health()).status).toBe("ok");
+    expect(staleClient.runtime.port).toBe(second.port);
+
+    const good = JSON.parse(await fs.readFile(runtimePath, "utf8")) as RuntimeFile;
+    const rotated = { ...good, token: "stale-token-value" };
+    await fs.writeFile(runtimePath, JSON.stringify(rotated), "utf8");
+    const rotatedClient = new DaemonClient(rotated, runtimePath);
+    await fs.writeFile(runtimePath, JSON.stringify(good), "utf8");
+
+    expect((await rotatedClient.health()).status).toBe("ok");
+    expect(rotatedClient.runtime.token).toBe(good.token);
   });
 });

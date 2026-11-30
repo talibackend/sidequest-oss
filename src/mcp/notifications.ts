@@ -96,14 +96,22 @@ export function startNotificationBridge(
     }
   };
 
-  void client
-    .subscribe((event: DaemonEvent) => {
-      if (event.event === "snapshot") onSnapshot(event.data);
-    }, controller.signal)
-    .catch(() => {
-      // The bridge reconnects on the next daemon action/tool call; it never
-      // writes to stdout and never becomes the source of truth.
-    });
+  const connect = async (): Promise<void> => {
+    while (!stopped && !controller.signal.aborted) {
+      try {
+        await client.subscribe((event: DaemonEvent) => {
+          if (event.event === "snapshot") onSnapshot(event.data);
+        }, controller.signal);
+      } catch {
+        // The daemon may be restarting; retry below instead of going silent.
+      }
+      if (stopped || controller.signal.aborted) return;
+      await new Promise<void>((resolvePromise) => {
+        setTimeout(resolvePromise, 1000).unref();
+      });
+    }
+  };
+  void connect();
 
   return { stop };
 }

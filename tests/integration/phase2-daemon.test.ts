@@ -169,4 +169,42 @@ describe("recommend action", () => {
     if (!result.ok) expect(result.error.code).toBe("INTELLIGENCE_UNAVAILABLE");
     expect(daemon.snapshot().seq).toBe(1);
   });
+
+  it("auto-recommends after an idempotent hook signal", async () => {
+    const daemon = await fixture();
+    const started = await daemon.apply({
+      requestId: "hook-start",
+      action: {
+        type: "ensure_wait",
+        input: { workspace: daemon.workspace, agentTaskId: "ses-1", source: "hook" },
+      },
+    });
+    expect(started.ok).toBe(true);
+    expect(started.ok && started.snapshot.session?.source).toBe("hook");
+
+    const deadline = Date.now() + 2_000;
+    while (daemon.snapshot().recommendationStatus === "pending" && Date.now() < deadline) {
+      await new Promise((resolvePromise) => setTimeout(resolvePromise, 20));
+    }
+    const snapshot = daemon.snapshot();
+    expect(snapshot.recommendationStatus).toBe("ready");
+    expect(snapshot.quests.some((quest) => quest.status === "recommended")).toBe(true);
+
+    const repeated = await daemon.apply({
+      requestId: "hook-repeat",
+      action: {
+        type: "ensure_wait",
+        input: {
+          workspace: daemon.workspace,
+          agentTaskId: "ses-1",
+          status: "waiting_for_human",
+          recommend: true,
+        },
+      },
+    });
+    expect(repeated.ok).toBe(true);
+    expect(repeated.ok && repeated.snapshot.session?.id).toBe(
+      started.ok ? started.snapshot.session?.id : undefined,
+    );
+  });
 });

@@ -58,7 +58,7 @@ describe("CLI surface", () => {
   });
 
   it("supports --help for every subcommand", async () => {
-    for (const command of ["daemon", "tui", "web", "status", "doctor", "init"]) {
+    for (const command of ["daemon", "tui", "web", "quests", "status", "doctor", "init", "hook"]) {
       const result = await run([command, "--help"]);
       expect(result.code, `${command} --help`).toBe(0);
       expect(result.stdout).toContain("Usage: sidequest-mcp");
@@ -111,5 +111,16 @@ describe("CLI surface", () => {
     const result = await run(["frobnicate"]);
     expect(result.code).toBe(1);
     expect(result.stderr).toContain("Unknown command");
+  });
+
+  it("fails soft on an unknown hook event unless --strict is set", async () => {
+    const soft = await run(["hook", "frobnicate"], { env: { SIDEQUEST_NO_SPAWN: "1" } });
+    expect(soft.code).toBe(0);
+    expect(soft.stderr).toContain("unknown hook event");
+
+    const strict = await run(["hook", "frobnicate", "--strict"], {
+      env: { SIDEQUEST_NO_SPAWN: "1" },
+    });
+    expect(strict.code).toBe(1);
   });
 });

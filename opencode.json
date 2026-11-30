@@ -1,13 +1,15 @@
 {
   "$schema": "https://opencode.ai/config.json",
+  "plugins": [
+    {
+      "package": "./integrations/opencode"
+    }
+  ],
   "mcp": {
     "servers": {
       "sidequest": {
         "type": "local",
-        "command": [
-          "node",
-          "/Users/talibackend/Desktop/Projects/sidequest-oss/dist/cli.js"
-        ],
+        "command": ["node", "/Users/talibackend/Desktop/Projects/sidequest-oss/dist/cli.js"],
         "cwd": "/Users/talibackend/Desktop/Projects/sidequest-oss",
         "protocol": "legacy"
       }

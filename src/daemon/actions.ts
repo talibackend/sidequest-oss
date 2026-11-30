@@ -19,6 +19,8 @@ export interface ApplyResult {
   state: PersistedState;
   summary: string;
   changed: boolean;
+  /** True when the action created a new session, not just updated one. */
+  sessionStarted?: boolean;
 }
 
 function requireSession(state: PersistedState): Session {
@@ -38,6 +40,10 @@ function requireQuest(state: PersistedState, questId: string): Quest {
 
 function withQuest(state: PersistedState, quest: Quest): Quest[] {
   return state.quests.map((candidate) => (candidate.id === quest.id ? quest : candidate));
+}
+
+function sameSession(a: Session, b: Session): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
 }
 
 /**
@@ -95,6 +101,7 @@ export function applyAction(
           : {}),
         ...(action.input.branch ? { branch: action.input.branch } : {}),
         ...(action.input.worktree ? { worktree: action.input.worktree } : {}),
+        source: "tool",
       };
       return {
         state: {
@@ -105,6 +112,93 @@ export function applyAction(
         },
         summary: `Wait session started for ${workspace}.`,
         changed: true,
+        sessionStarted: true,
+      };
+    }
+
+    case "ensure_wait": {
+      let workspace: string;
+      try {
+        workspace = validateWorkspace(action.input.workspace);
+      } catch {
+        throw new SidequestError("INVALID_INPUT", "workspace must be an absolute path.");
+      }
+
+      const existing = state.session;
+      const requestedTaskId = action.input.agentTaskId;
+      const differentTask =
+        existing !== null &&
+        requestedTaskId !== undefined &&
+        existing.agentTaskId !== undefined &&
+        existing.agentTaskId !== requestedTaskId;
+      const terminal =
+        existing !== null && (existing.status === "completed" || existing.status === "failed");
+
+      if (existing && !differentTask && !terminal) {
+        if (existing.workspace !== workspace) {
+          throw new SidequestError(
+            "INVALID_STATE",
+            "A wait session is active for a different workspace.",
+          );
+        }
+        const status = action.input.status;
+        if (status !== undefined) assertAgentStatusTransition(existing.status, status);
+        const filesInFlight =
+          action.input.filesInFlight === undefined
+            ? existing.filesInFlight
+            : normalizeFilesInFlight(workspace, action.input.filesInFlight);
+        const updated: Session = {
+          ...existing,
+          ...(status !== undefined ? { status } : {}),
+          ...(action.input.expectedMinutes !== undefined
+            ? { expectedMinutes: action.input.expectedMinutes }
+            : {}),
+          ...(action.input.taskSummary !== undefined
+            ? { taskSummary: action.input.taskSummary }
+            : {}),
+          ...(requestedTaskId !== undefined ? { agentTaskId: requestedTaskId } : {}),
+          ...(action.input.branch !== undefined ? { branch: action.input.branch } : {}),
+          ...(action.input.worktree !== undefined ? { worktree: action.input.worktree } : {}),
+          filesInFlight,
+          lastActivityAt: at,
+          ...(action.input.source !== undefined ? { source: action.input.source } : {}),
+        };
+        const changed = !sameSession(existing, updated);
+        return {
+          state: { ...state, session: updated },
+          summary: changed ? "Agent work updated." : "Agent work already current.",
+          changed,
+        };
+      }
+
+      const previous = existing ? expireSessionQuests(state.quests, existing.id) : null;
+      const session: Session = {
+        id: newId("sess"),
+        workspace,
+        status: action.input.status ?? "working",
+        startedAt: at,
+        filesInFlight: normalizeFilesInFlight(workspace, action.input.filesInFlight ?? []),
+        engagement: "idle",
+        lastActivityAt: at,
+        ...(requestedTaskId ? { agentTaskId: requestedTaskId } : {}),
+        ...(action.input.taskSummary ? { taskSummary: action.input.taskSummary } : {}),
+        ...(action.input.expectedMinutes !== undefined
+          ? { expectedMinutes: action.input.expectedMinutes }
+          : {}),
+        ...(action.input.branch ? { branch: action.input.branch } : {}),
+        ...(action.input.worktree ? { worktree: action.input.worktree } : {}),
+        source: action.input.source ?? "hook",
+      };
+      return {
+        state: {
+          ...state,
+          session,
+          recommendationStatus: state.preferences.autoRecommend ? "pending" : "idle",
+          quests: previous ? previous.quests : [],
+        },
+        summary: `Agent work session started for ${workspace}.`,
+        changed: true,
+        sessionStarted: true,
       };
     }
 
@@ -141,6 +235,24 @@ export function applyAction(
 
     case "end_wait": {
       const session = requireSession(state);
+      if (action.input?.sessionId !== undefined && action.input.sessionId !== session.id) {
+        return {
+          state,
+          summary: "End signal ignored for a stale session.",
+          changed: false,
+        };
+      }
+      if (
+        action.input?.agentTaskId !== undefined &&
+        session.agentTaskId !== undefined &&
+        action.input.agentTaskId !== session.agentTaskId
+      ) {
+        return {
+          state,
+          summary: "End signal ignored for a stale agent task.",
+          changed: false,
+        };
+      }
       const expired = expireSessionQuests(state.quests, session.id);
       const completed = expired.quests.filter((quest) => quest.status === "completed").length;
       const skipped = expired.quests.filter((quest) => quest.status === "skipped").length;

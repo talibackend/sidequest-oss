@@ -205,6 +205,47 @@ export function registerTools(server: McpServer, context: ToolContext): void {
   );
 
   server.registerTool(
+    "sidequest_ensure_wait",
+    {
+      title: "Ensure a wait session",
+      description:
+        "Idempotent start-or-update for hooks, watchers, and agents. Repeats and out-of-order signals are safe. Recommendations refresh automatically when the session starts or the agent waits for the human.",
+      inputSchema: {
+        workspace: z.string().min(1).max(4096).optional(),
+        agentTaskId: z.string().max(200).optional(),
+        taskSummary: z.string().max(2000).optional(),
+        status: AgentStatusSchema.optional(),
+        expectedMinutes: z.number().int().min(1).max(480).optional(),
+        filesInFlight: z.array(z.string().min(1).max(4096)).max(200).optional(),
+        branch: z.string().max(500).optional(),
+        worktree: z.string().max(4096).optional(),
+        source: z.enum(["tool", "hook", "opencode", "watcher"]).optional(),
+        recommend: z.boolean().optional(),
+        requestId: RequestIdField,
+      },
+      annotations: Mutating,
+    },
+    async ({ requestId, ...input }) =>
+      mutate(context, requestId, {
+        type: "ensure_wait",
+        input: {
+          workspace: input.workspace ?? context.workspace,
+          ...(input.agentTaskId ? { agentTaskId: input.agentTaskId } : {}),
+          ...(input.taskSummary ? { taskSummary: input.taskSummary } : {}),
+          ...(input.status ? { status: input.status } : {}),
+          ...(input.expectedMinutes !== undefined
+            ? { expectedMinutes: input.expectedMinutes }
+            : {}),
+          ...(input.filesInFlight ? { filesInFlight: input.filesInFlight } : {}),
+          ...(input.branch ? { branch: input.branch } : {}),
+          ...(input.worktree ? { worktree: input.worktree } : {}),
+          ...(input.source ? { source: input.source } : {}),
+          ...(input.recommend !== undefined ? { recommend: input.recommend } : {}),
+        },
+      }),
+  );
+
+  server.registerTool(
     "sidequest_update_wait",
     {
       title: "Update the wait session",

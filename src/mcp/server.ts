@@ -9,7 +9,7 @@ import { registerTools } from "./tools.js";
 const INSTRUCTIONS = [
   "sideQuest turns agent wait time into small, useful engineering quests.",
   "Call sidequest_get_status to see the current wait session, engagement, alerts, and health.",
-  "When the engineer is waiting, start a session with sidequest_start_wait and request quests with sidequest_recommend_quests.",
+  "Prefer sidequest_ensure_wait for automatic lifecycle tracking; it is idempotent and safe to call on every agent event.",
   "Report agent attention events with sidequest_report_agent_event. Delivery never marks an alert seen or resolved.",
   "Read sidequest://session/current, sidequest://quests/recommended, and sidequest://alerts/inbox for durable state.",
   "Call sidequest_open_view to hand the engineer to the TUI or web view.",

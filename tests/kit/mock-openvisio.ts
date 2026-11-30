@@ -7,12 +7,21 @@ import { z } from "zod";
 import type { OpenVisioConfig } from "../../src/intelligence/config.js";
 
 export type MockOpenVisioMode =
-  "healthy" | "slow" | "missing_tool" | "malformed" | "partial" | "empty";
+  "healthy" | "markdown" | "slow" | "missing_tool" | "malformed" | "partial" | "empty";
 
 function fixture<T>(name: string): T {
   return JSON.parse(
     readFileSync(new URL(`../fixtures/openvisio/${name}.json`, import.meta.url), "utf8"),
   ) as T;
+}
+
+/** Real OpenVisio 0.3.x replies with Markdown, not JSON. */
+function textFixture(name: string) {
+  const text = readFileSync(
+    new URL(`../fixtures/openvisio/text/${name}.txt`, import.meta.url),
+    "utf8",
+  );
+  return { content: [{ type: "text" as const, text }] };
 }
 
 const workspace = z.string().optional();
@@ -46,6 +55,7 @@ export function createMockServer(selected: MockOpenVisioMode = mode): McpServer 
     "get_languages",
     { description: "Language inventory.", inputSchema: { workspace } },
     async () => {
+      if (selected === "markdown") return textFixture("languages");
       if (selected === "partial") throw new Error("simulated language failure");
       if (selected === "empty") return result(empty("languages"));
       return result(fixture("languages"));
@@ -56,6 +66,7 @@ export function createMockServer(selected: MockOpenVisioMode = mode): McpServer 
     "get_hotspots",
     { description: "Hotspots.", inputSchema: { workspace, limit: z.number().optional() } },
     async () => {
+      if (selected === "markdown") return textFixture("hotspots");
       if (selected === "slow")
         await new Promise((resolvePromise) => setTimeout(resolvePromise, 1_500));
       if (selected === "empty") return result(empty("hotspots"));
@@ -70,6 +81,7 @@ export function createMockServer(selected: MockOpenVisioMode = mode): McpServer 
       inputSchema: { workspace, query: z.string().optional(), limit: z.number().optional() },
     },
     async () => {
+      if (selected === "markdown") return textFixture("markers");
       if (selected === "malformed") {
         return { content: [{ type: "text" as const, text: "this is not json" }] };
       }
@@ -85,6 +97,7 @@ export function createMockServer(selected: MockOpenVisioMode = mode): McpServer 
       inputSchema: { workspace, symbol: z.string().optional(), path: z.string().optional() },
     },
     async () => {
+      if (selected === "markdown") return textFixture("dependents");
       if (selected === "empty") return result(empty("dependents"));
       return result(fixture("dependents"));
     },
@@ -95,6 +108,7 @@ export function createMockServer(selected: MockOpenVisioMode = mode): McpServer 
       "trace_calls",
       { description: "Callers.", inputSchema: { workspace, symbol_name: z.string().optional() } },
       async () => {
+        if (selected === "markdown") return textFixture("callers");
         if (selected === "empty") return result(empty("callers"));
         return result(fixture("callers"));
       },
@@ -105,6 +119,7 @@ export function createMockServer(selected: MockOpenVisioMode = mode): McpServer 
     "find_symbol",
     { description: "Find symbol.", inputSchema: { workspace, name: z.string().optional() } },
     async () => {
+      if (selected === "markdown") return textFixture("symbol");
       if (selected === "empty") return result({ symbol: null });
       return result(fixture("symbol"));
     },
@@ -114,6 +129,7 @@ export function createMockServer(selected: MockOpenVisioMode = mode): McpServer 
     "get_neighborhood",
     { description: "Neighborhood.", inputSchema: { workspace, target: z.string().optional() } },
     async () => {
+      if (selected === "markdown") return textFixture("neighborhood");
       if (selected === "empty") {
         return result({ neighborhood: { files: [], symbols: [], edges: [] } });
       }
@@ -125,6 +141,7 @@ export function createMockServer(selected: MockOpenVisioMode = mode): McpServer 
     "get_repo_skeleton",
     { description: "Skeleton.", inputSchema: { workspace, limit: z.number().optional() } },
     async () => {
+      if (selected === "markdown") return textFixture("skeleton");
       if (selected === "empty") {
         return result({ skeleton: { files: [], modules: [], symbols: [] } });
       }
@@ -143,6 +160,7 @@ export function createMockServer(selected: MockOpenVisioMode = mode): McpServer 
       },
     },
     async () => {
+      if (selected === "markdown") return textFixture("context");
       if (selected === "empty") {
         return result({ context: { task: "", files: [], symbols: [], hotspots: [] } });
       }

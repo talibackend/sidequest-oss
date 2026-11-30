@@ -17,6 +17,10 @@ export type AgentStatus = z.infer<typeof AgentStatusSchema>;
 export const EngagementSchema = z.enum(["idle", "quest", "game"]);
 export type Engagement = z.infer<typeof EngagementSchema>;
 
+/** Where an automatic wait session was started from. */
+export const SessionSourceSchema = z.enum(["tool", "hook", "opencode", "watcher"]);
+export type SessionSource = z.infer<typeof SessionSourceSchema>;
+
 export const QuestTypeSchema = z.enum([
   "review",
   "test",
@@ -121,6 +125,7 @@ export const SessionSchema = z
     activeQuestId: z.string().max(200).optional(),
     activeGameId: z.string().max(200).optional(),
     lastActivityAt: z.string(),
+    source: SessionSourceSchema.optional(),
   })
   .strict();
 export type Session = z.infer<typeof SessionSchema>;
@@ -246,6 +251,36 @@ export const StartWaitInputSchema = z
   .strict();
 export type StartWaitInput = z.infer<typeof StartWaitInputSchema>;
 
+/**
+ * Idempotent start-or-update used by hooks and watchers. Unlike `start_wait`,
+ * it tolerates repeated and out-of-order lifecycle signals.
+ */
+export const EnsureWaitInputSchema = z
+  .object({
+    workspace: z.string().min(1).max(4096),
+    agentTaskId: z.string().max(200).optional(),
+    taskSummary: z.string().max(2000).optional(),
+    status: AgentStatusSchema.optional(),
+    expectedMinutes: z.number().int().min(1).max(480).optional(),
+    filesInFlight: z.array(z.string().min(1).max(4096)).max(200).optional(),
+    branch: z.string().max(500).optional(),
+    worktree: z.string().max(4096).optional(),
+    source: SessionSourceSchema.optional(),
+    /** Ask the daemon to refresh recommendations after applying this signal. */
+    recommend: z.boolean().optional(),
+  })
+  .strict();
+export type EnsureWaitInput = z.infer<typeof EnsureWaitInputSchema>;
+
+/** Scoped end so a stale hook cannot end a newer session. */
+export const EndWaitInputSchema = z
+  .object({
+    sessionId: z.string().max(200).optional(),
+    agentTaskId: z.string().max(200).optional(),
+  })
+  .strict();
+export type EndWaitInput = z.infer<typeof EndWaitInputSchema>;
+
 export const UpdateWaitPatchSchema = z
   .object({
     status: AgentStatusSchema.optional(),
@@ -302,8 +337,9 @@ export const RecommendInput = RecommendInputSchema;
  */
 export const ActionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("start_wait"), input: StartWaitInputSchema }).strict(),
+  z.object({ type: z.literal("ensure_wait"), input: EnsureWaitInputSchema }).strict(),
   z.object({ type: z.literal("update_wait"), patch: UpdateWaitPatchSchema }).strict(),
-  z.object({ type: z.literal("end_wait") }).strict(),
+  z.object({ type: z.literal("end_wait"), input: EndWaitInputSchema.optional() }).strict(),
   z.object({ type: z.literal("recommend"), input: RecommendInputSchema }).strict(),
   z.object({ type: z.literal("accept_quest"), questId: z.string().min(1).max(200) }).strict(),
   z

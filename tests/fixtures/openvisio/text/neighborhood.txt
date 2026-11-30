@@ -1,0 +1,11 @@
+# neighborhood of src/shared/errors.ts (depth 1, 3 files)
+
+[CENTER] src/shared/errors.ts  (typescript, 47 loc)
+  · const ERROR_CODES = [  @src/shared/errors.ts:5
+  · class SidequestError extends Error  @src/shared/errors.ts:25
+
+[dependency] src/shared/schema.ts  (typescript, 483 loc)
+  · const SCHEMA_VERSION = 1;  @src/shared/schema.ts:4
+
+[dependent] src/daemon/client.ts  (typescript, 252 loc)
+  · class DaemonClient  @src/daemon/client.ts:39

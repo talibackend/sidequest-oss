@@ -1,11 +1,21 @@
 #!/usr/bin/env node
 import { promises as fs } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { buildInitConfig, supportedClients, type ClientName } from "./cli/init.js";
+import { collectQuestReport, formatQuestReport } from "./cli/quests.js";
 import { ensureDaemon, fetchHealth, DaemonClient } from "./daemon/client.js";
 import { readRuntimeFile } from "./daemon/discovery.js";
 import { startDaemon } from "./daemon/server.js";
+import {
+  actionForHook,
+  HOOK_EVENTS,
+  isHookEvent,
+  parseHookPayload,
+  type HookPayload,
+} from "./hooks/ingest.js";
 import { SidequestError, toTypedError } from "./shared/errors.js";
+import { SessionSourceSchema, type SessionSource } from "./shared/schema.js";
 import { canonicalWorkspace, sidequestPaths } from "./store/paths.js";
 import { VERSION } from "./version.js";
 
@@ -18,13 +28,23 @@ Commands:
   daemon           Start the local daemon in the foreground
   tui              Attach the interactive terminal view
   web              Print a one-time link to the local web view
+  quests           Print the current recommended quests and a web-view link
   status           Show daemon, session, and OpenVisio health
   doctor           Diagnose the daemon and OpenVisio connection
   init             Write an example MCP client configuration
+  hook <event>     Feed a harness lifecycle event to sideQuest (reads JSON on stdin)
 
 Options:
   -h, --help       Show help
   -v, --version    Show version
+
+hook events:
+  ${HOOK_EVENTS.join(", ")}
+
+hook options:
+  --workspace <path>   Workspace to signal (default: payload workspace or current directory)
+  --source <name>      tool | hook | opencode | watcher (default: hook)
+  --strict             Exit non-zero when the signal cannot be applied
 
 daemon options:
   --workspace <path>   Workspace to own (default: current directory)
@@ -32,6 +52,12 @@ daemon options:
 
 web options:
   --no-open            Print the URL without opening a browser
+
+quests options:
+  --workspace <path>   Workspace to read (default: current directory)
+  --wait <ms>          Wait for a pending recommendation pass (default: 12000)
+  --limit <n>          Maximum quests to return (default: 3)
+  --json               Print a machine-readable report
 
 init options:
   --client <name>      generic | claude-desktop | cursor | vscode (default: generic)
@@ -62,8 +88,10 @@ function parseArgs(argv: string[]): ParsedArgs {
         name === "print" ||
         name === "force" ||
         name === "no-open" ||
+        name === "json" ||
         name === "help" ||
-        name === "version"
+        name === "version" ||
+        name === "strict"
       ) {
         flags.set(name, true);
       } else {
@@ -172,6 +200,21 @@ async function runDoctor(): Promise<number> {
   return 0;
 }
 
+async function runQuests(flags: Map<string, string | boolean>): Promise<number> {
+  const workspace = resolve(stringFlag(flags, "workspace") ?? process.cwd());
+  const waitMs = numberFlag(flags, "wait");
+  const limit = numberFlag(flags, "limit");
+  const client = await ensureDaemon({ workspace });
+  const report = await collectQuestReport(client, {
+    ...(waitMs !== undefined ? { waitMs } : {}),
+    ...(limit !== undefined ? { limit } : {}),
+  });
+  process.stdout.write(
+    flags.get("json") ? `${JSON.stringify(report)}\n` : formatQuestReport(report),
+  );
+  return 0;
+}
+
 async function runInit(flags: Map<string, string | boolean>): Promise<void> {
   const requested = (stringFlag(flags, "client") ?? "generic") as ClientName;
   if (!supportedClients().includes(requested)) {
@@ -219,6 +262,88 @@ async function runInit(flags: Map<string, string | boolean>): Promise<void> {
   );
 }
 
+async function readStdin(): Promise<string> {
+  if (process.stdin.isTTY) return "";
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as string));
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+function numberFlag(flags: Map<string, string | boolean>, name: string): number | undefined {
+  const value = stringFlag(flags, name);
+  if (value === undefined) return undefined;
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed)) {
+    throw new SidequestError("INVALID_INPUT", `--${name} must be an integer.`);
+  }
+  return parsed;
+}
+
+/**
+ * Hook entry point. It always fails soft by default: a harness hook must never
+ * break the agent because sideQuest is unavailable.
+ */
+async function runHook(
+  flags: Map<string, string | boolean>,
+  positionals: string[],
+): Promise<number> {
+  const strict = flags.get("strict") === true;
+  const event = positionals[0] ?? "";
+  if (!isHookEvent(event)) {
+    process.stderr.write(
+      `INVALID_INPUT: unknown hook event "${event}". Use one of: ${HOOK_EVENTS.join(", ")}.\n`,
+    );
+    return strict ? 1 : 0;
+  }
+
+  try {
+    const raw = (await readStdin()).trim();
+    const incoming = raw ? (JSON.parse(raw) as unknown) : {};
+    const payload = parseHookPayload(incoming);
+    const workspace = resolve(stringFlag(flags, "workspace") ?? payload.workspace ?? process.cwd());
+    const sourceFlag = stringFlag(flags, "source");
+    const source: SessionSource | undefined = sourceFlag
+      ? SessionSourceSchema.parse(sourceFlag)
+      : undefined;
+    const merged: HookPayload = {
+      ...payload,
+      ...(stringFlag(flags, "agent-task-id")
+        ? { agentTaskId: stringFlag(flags, "agent-task-id") }
+        : {}),
+      ...(stringFlag(flags, "task-summary")
+        ? { taskSummary: stringFlag(flags, "task-summary") }
+        : {}),
+      ...(numberFlag(flags, "expected-minutes") !== undefined
+        ? { expectedMinutes: numberFlag(flags, "expected-minutes") }
+        : {}),
+    };
+    const { action } = actionForHook(event, merged, { workspace, source });
+    const client = await ensureDaemon({ workspace });
+    const result = await client.act({ requestId: randomUUID(), action });
+    if (!result.ok) {
+      process.stderr.write(`${result.error.code}: ${result.error.message}\n`);
+      return strict ? 1 : 0;
+    }
+    process.stdout.write(
+      `${JSON.stringify({
+        ok: true,
+        event,
+        seq: result.seq,
+        summary: result.summary,
+        sessionId: result.snapshot.session?.id ?? null,
+        status: result.snapshot.session?.status ?? null,
+      })}\n`,
+    );
+    return 0;
+  } catch (error) {
+    const typed = toTypedError(error);
+    process.stderr.write(`${typed.code}: ${typed.message}\n`);
+    return strict ? 1 : 0;
+  }
+}
+
 async function main(argv: string[]): Promise<number> {
   const parsed = parseArgs(argv);
   if (parsed.flags.get("version") || parsed.command === "version") {
@@ -247,6 +372,8 @@ async function main(argv: string[]): Promise<number> {
       await module.runWebCommand({ open: !parsed.flags.get("no-open") });
       return 0;
     }
+    case "quests":
+      return runQuests(parsed.flags);
     case "status":
       return runStatus();
     case "doctor":
@@ -254,6 +381,8 @@ async function main(argv: string[]): Promise<number> {
     case "init":
       await runInit(parsed.flags);
       return 0;
+    case "hook":
+      return runHook(parsed.flags, parsed.positionals);
     default:
       process.stderr.write(`Unknown command: ${parsed.command}\n\n${HELP}`);
       return 1;

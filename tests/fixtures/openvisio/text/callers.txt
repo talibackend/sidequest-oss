@@ -1,0 +1,7 @@
+# call trace: requireSession (callers, depth 3) — root requireSession  @src/daemon/actions.ts:26
+
+## callers (who calls it)
+  ← applyAction  @src/daemon/actions.ts:66  (×7)
+    ← applyEnvelope  @src/daemon/server.ts:390
+      ← createHandle  @src/daemon/server.ts:305
+    ← startedState  @tests/integration/phase1-domain.test.ts:36

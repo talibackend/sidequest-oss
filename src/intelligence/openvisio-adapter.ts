@@ -1,5 +1,16 @@
 import { SidequestError } from "../shared/errors.js";
 import { TtlCache, cacheKey } from "./cache.js";
+import {
+  parseCallTrace,
+  parseContext,
+  parseDependents,
+  parseFindSymbol,
+  parseHotspots,
+  parseLanguages,
+  parseNeighborhood,
+  parseSearchMatches,
+  parseSkeleton,
+} from "./openvisio-markdown.js";
 import { normalizeWorkspacePath } from "./paths.js";
 import type {
   CallEdge,
@@ -62,16 +73,25 @@ export class OpenVisioAdapter implements CodebaseIntelligencePort {
       "resolve_context",
       input.workspace,
       {
-        workspace: input.workspace,
-        task: input.taskSummary ?? "",
-        files: input.filesInFlight ?? [],
-        expected_minutes: input.expectedMinutes,
-        recent_quests: input.recentQuestTitles ?? [],
-        preferred_quest_types: input.preferredQuestTypes ?? [],
-        limit: input.limit,
+        task_description: input.taskSummary ?? "",
+        budget_tokens: budgetFor(input.limit),
       },
       input,
     );
+    const parsed = typeof payload === "string" ? parseContext(payload) : null;
+    if (typeof payload === "string") {
+      if (!parsed) throw malformed("resolve_context");
+      const files = normalizePaths(input.workspace, parsed.files);
+      return {
+        task: parsed.task ?? input.taskSummary ?? "",
+        files,
+        symbols: parsed.symbols,
+        hotspots: [],
+        evidence: files.map((path) =>
+          evidenceAnchor(path, "resolve_context", input.taskSummary, this.now().toISOString()),
+        ),
+      };
+    }
     const record = asRec(payload) ?? {};
     const nested = asRec(record.context) ?? record;
     const fetchedAt = this.now().toISOString();
@@ -96,12 +116,25 @@ export class OpenVisioAdapter implements CodebaseIntelligencePort {
     const payload = await this.call(
       "get_hotspots",
       input.workspace,
-      { workspace: input.workspace, limit: input.limit },
+      { budget_tokens: budgetFor(input.limit) },
       input,
     );
-    return (records(payload, ["hotspots", "results", "items"]) ?? []).flatMap((item) =>
-      this.toHotspot(item, input.workspace),
-    );
+    const jsonItems = records(payload, ["hotspots", "results", "items"]);
+    if (jsonItems) return jsonItems.flatMap((item) => this.toHotspot(item, input.workspace));
+    const parsed = typeof payload === "string" ? parseHotspots(payload) : null;
+    if (!parsed) throw malformed("get_hotspots");
+    return parsed.flatMap((item) => {
+      const path = normalizeWorkspacePath(input.workspace, item.path);
+      if (!path) return [];
+      return [
+        {
+          path,
+          line: item.line,
+          centrality: item.centrality,
+          churn: item.churn,
+        },
+      ];
+    });
   }
 
   async searchMarkers(input: SearchMarkerInput): Promise<CodeMatch[]> {
@@ -110,45 +143,61 @@ export class OpenVisioAdapter implements CodebaseIntelligencePort {
       "search_code",
       input.workspace,
       {
-        workspace: input.workspace,
-        query: markers.join("|"),
-        pattern: markers.join("|"),
-        paths: input.paths,
-        limit: input.limit,
+        query: markers.map(escapeRegExp).join("|"),
+        regex: true,
+        budget_tokens: budgetFor(input.limit),
+        ...(input.paths?.[0] ? { path_filter: input.paths[0] } : {}),
       },
       input,
     );
-    return (records(payload, ["matches", "results", "items", "code"]) ?? []).flatMap((item) => {
-      const path = this.path(item, input.workspace);
+    const jsonItems = records(payload, ["matches", "results", "items", "code"]);
+    if (jsonItems) {
+      return jsonItems.flatMap((item) => {
+        const path = this.path(item, input.workspace);
+        if (!path) return [];
+        const marker = stringField(item, ["marker", "match", "kind"]) ?? "TODO";
+        return [
+          {
+            path,
+            line: numberField(item, ["line", "line_number", "startLine"]),
+            marker,
+            snippet: stringField(item, ["snippet", "text", "preview"]),
+          },
+        ];
+      });
+    }
+    const parsed = typeof payload === "string" ? parseSearchMatches(payload, markers) : null;
+    if (!parsed) throw malformed("search_code");
+    return parsed.flatMap((item) => {
+      const path = normalizeWorkspacePath(input.workspace, item.path);
       if (!path) return [];
-      const marker = stringField(item, ["marker", "match", "kind"]) ?? "TODO";
-      return [
-        {
-          path,
-          line: numberField(item, ["line", "line_number", "startLine"]),
-          marker,
-          snippet: stringField(item, ["snippet", "text", "preview"]),
-        },
-      ];
+      return [{ path, line: item.line, marker: item.marker, snippet: item.snippet }];
     });
   }
 
   async dependents(input: SymbolOrPathInput): Promise<DependencyEdge[]> {
+    const target = input.symbol ?? input.path;
+    if (!target) return [];
     const payload = await this.call(
       "get_dependents",
       input.workspace,
       {
-        workspace: input.workspace,
-        symbol: input.symbol,
-        path: input.path,
+        target,
         direction: input.direction ?? "dependents",
-        limit: input.limit,
+        budget_tokens: budgetFor(input.limit),
       },
       input,
     );
-    return (records(payload, ["dependents", "edges", "results", "items"]) ?? []).flatMap((item) =>
-      this.toDependencyEdge(item, input.workspace),
-    );
+    const jsonItems = records(payload, ["dependents", "edges", "results", "items"]);
+    if (jsonItems) return jsonItems.flatMap((item) => this.toDependencyEdge(item, input.workspace));
+    const parsed = typeof payload === "string" ? parseDependents(payload, target) : null;
+    if (!parsed) throw malformed("get_dependents");
+    return parsed.flatMap((item) => {
+      const from = normalizeWorkspacePath(input.workspace, item.from);
+      if (!from) return [];
+      const to = normalizeWorkspacePath(input.workspace, item.to) ?? item.to;
+      return [{ from, to, kind: item.kind, path: from, line: item.line }];
+    });
   }
 
   async callers(input: SymbolInput): Promise<CallEdge[]> {
@@ -156,26 +205,35 @@ export class OpenVisioAdapter implements CodebaseIntelligencePort {
       "trace_calls",
       input.workspace,
       {
-        workspace: input.workspace,
         symbol_name: input.symbol,
         direction: "callers",
         depth: 2,
-        limit: input.limit,
+        budget_tokens: budgetFor(input.limit),
       },
       input,
     );
-    return (records(payload, ["callers", "edges", "calls", "results"]) ?? []).flatMap((item) => {
-      const caller = stringField(item, ["caller", "from", "source"]);
-      const callee = stringField(item, ["callee", "to", "target"]) ?? input.symbol;
-      if (!caller) return [];
-      return [
-        {
-          caller,
-          callee,
-          path: this.path(item, input.workspace) ?? undefined,
-          line: numberField(item, ["line", "line_number"]),
-        },
-      ];
+    const jsonItems = records(payload, ["callers", "edges", "calls", "results"]);
+    if (jsonItems) {
+      return jsonItems.flatMap((item) => {
+        const caller = stringField(item, ["caller", "from", "source"]);
+        const callee = stringField(item, ["callee", "to", "target"]) ?? input.symbol;
+        if (!caller) return [];
+        return [
+          {
+            caller,
+            callee,
+            path: this.path(item, input.workspace) ?? undefined,
+            line: numberField(item, ["line", "line_number"]),
+          },
+        ];
+      });
+    }
+    const parsed = typeof payload === "string" ? parseCallTrace(payload, input.symbol) : null;
+    if (!parsed) throw malformed("trace_calls");
+    return parsed.flatMap((item) => {
+      const path = normalizeWorkspacePath(input.workspace, item.path);
+      if (!path) return [];
+      return [{ caller: item.caller, callee: item.callee, path, line: item.line }];
     });
   }
 
@@ -183,9 +241,16 @@ export class OpenVisioAdapter implements CodebaseIntelligencePort {
     const payload = await this.call(
       "find_symbol",
       input.workspace,
-      { workspace: input.workspace, name: input.symbol, symbol: input.symbol, limit: 1 },
+      { name: input.symbol, budget_tokens: budgetFor(input.limit) },
       input,
     );
+    if (typeof payload === "string") {
+      const parsed = parseFindSymbol(payload);
+      if (!parsed) return null;
+      const path = normalizeWorkspacePath(input.workspace, parsed.path);
+      if (!path) return null;
+      return { name: parsed.name, kind: parsed.kind, path, line: parsed.line };
+    }
     const items = records(payload, ["symbols", "results", "items", "matches"]) ?? [];
     const record = asRec(payload);
     const first = items[0] ?? asRec(record?.symbol) ?? record;
@@ -197,9 +262,30 @@ export class OpenVisioAdapter implements CodebaseIntelligencePort {
     const payload = await this.call(
       "get_neighborhood",
       input.workspace,
-      { workspace: input.workspace, target: input.target, depth: input.depth ?? 1 },
+      { target: input.target, depth: input.depth ?? 1 },
       input,
     );
+    if (typeof payload === "string") {
+      const parsed = parseNeighborhood(payload);
+      if (!parsed) throw malformed("get_neighborhood");
+      return {
+        files: normalizePaths(input.workspace, parsed.files),
+        symbols: parsed.symbols,
+        edges: parsed.edges.flatMap((item) => {
+          const path = normalizeWorkspacePath(input.workspace, item.path);
+          if (!path) return [];
+          return [
+            {
+              from: normalizeWorkspacePath(input.workspace, item.from) ?? item.from,
+              to: normalizeWorkspacePath(input.workspace, item.to) ?? item.to,
+              kind: item.kind,
+              path,
+              line: item.line,
+            },
+          ];
+        }),
+      };
+    }
     const record = asRec(payload) ?? {};
     const nested = asRec(record.neighborhood) ?? record;
     return {
@@ -215,9 +301,22 @@ export class OpenVisioAdapter implements CodebaseIntelligencePort {
     const payload = await this.call(
       "get_repo_skeleton",
       input.workspace,
-      { workspace: input.workspace, limit: input.limit },
+      { budget_tokens: budgetFor(input.limit) },
       input,
     );
+    if (typeof payload === "string") {
+      const parsed = parseSkeleton(payload);
+      if (!parsed) throw malformed("get_repo_skeleton");
+      const files = normalizePaths(input.workspace, parsed.files);
+      return {
+        files,
+        modules: uniqueTopLevel(files),
+        symbols: parsed.symbols.flatMap((item) => {
+          const path = normalizeWorkspacePath(input.workspace, item.path);
+          return path ? [{ name: item.name, path, line: item.line }] : [];
+        }),
+      };
+    }
     const record = asRec(payload) ?? {};
     const nested = asRec(record.skeleton) ?? record;
     const symbols = (records(nested, ["symbols", "items"]) ?? []).flatMap((item) => {
@@ -235,9 +334,14 @@ export class OpenVisioAdapter implements CodebaseIntelligencePort {
     const payload = await this.call(
       "get_languages",
       input.workspace,
-      { workspace: input.workspace },
+      { budget_tokens: budgetFor(input.limit) },
       input,
     );
+    if (typeof payload === "string") {
+      const parsed = parseLanguages(payload);
+      if (!parsed) throw malformed("get_languages");
+      return parsed;
+    }
     return (records(payload, ["languages", "results", "items"]) ?? []).flatMap((item) => {
       const name = stringField(item, ["name", "language"]);
       if (!name) return [];
@@ -331,22 +435,62 @@ export class OpenVisioAdapter implements CodebaseIntelligencePort {
 
 function parseToolResult(result: unknown): unknown {
   if (typeof result !== "object" || result === null) return result;
-  const record = result as { structuredContent?: unknown; content?: unknown };
-  if (record.structuredContent !== undefined) return record.structuredContent;
-  if (!Array.isArray(record.content)) return result;
-  for (const item of record.content) {
-    const content = asRec(item);
-    if (content?.type !== "text" || typeof content.text !== "string") continue;
-    try {
-      return JSON.parse(content.text);
-    } catch {
-      throw new SidequestError(
-        "INTELLIGENCE_UNAVAILABLE",
-        "OpenVisio returned a malformed tool result.",
-      );
-    }
+  const record = result as { isError?: unknown; structuredContent?: unknown; content?: unknown };
+  const text = textContent(record.content);
+  if (record.isError === true) {
+    throw new SidequestError(
+      "INTELLIGENCE_UNAVAILABLE",
+      text
+        ? `OpenVisio rejected the request: ${text.slice(0, 300)}`
+        : "OpenVisio reported a tool error.",
+    );
   }
-  return result;
+  if (record.structuredContent !== undefined) return record.structuredContent;
+  if (text === null) return result;
+  try {
+    return JSON.parse(text);
+  } catch {
+    // OpenVisio 0.3.x answers with human-readable Markdown, not JSON. The
+    // per-tool parsers understand that shape; unrecognized text fails there.
+    return text;
+  }
+}
+
+function textContent(content: unknown): string | null {
+  if (!Array.isArray(content)) return null;
+  for (const item of content) {
+    const entry = asRec(item);
+    if (entry?.type === "text" && typeof entry.text === "string") return entry.text;
+  }
+  return null;
+}
+
+function malformed(tool: string): SidequestError {
+  return new SidequestError(
+    "INTELLIGENCE_UNAVAILABLE",
+    `OpenVisio returned an unrecognized ${tool} result.`,
+    { tool },
+  );
+}
+
+function budgetFor(limit: number | undefined): number | undefined {
+  if (limit === undefined) return undefined;
+  return Math.min(Math.max(limit * 200, 500), 20_000);
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function normalizePaths(workspace: string, paths: readonly string[]): string[] {
+  return paths.flatMap((raw) => {
+    const path = normalizeWorkspacePath(workspace, raw);
+    return path ? [path] : [];
+  });
+}
+
+function uniqueTopLevel(paths: readonly string[]): string[] {
+  return [...new Set(paths.flatMap((path) => (path.includes("/") ? [path.split("/")[0]!] : [])))];
 }
 
 function asRec(value: unknown): Rec | null {

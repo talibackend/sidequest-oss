@@ -1,0 +1,4 @@
+src/shared/schema.ts is imported by 45 file(s):
+  src/intelligence/port.ts  (×1, centrality 0.19)  @src/intelligence/port.ts:1
+  src/daemon/client.ts  (×1, centrality 0.16)  @src/daemon/client.ts:1
+  src/recommend/candidates.ts  (×1, centrality 0.16)  @src/recommend/candidates.ts:1

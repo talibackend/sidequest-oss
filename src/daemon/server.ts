@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { join, resolve } from "node:path";
 import { ActionEnvelopeSchema } from "../shared/schema.js";
 import type {
+  Action,
   ActionResult,
   HealthResponse,
   OpenVisioHealth,
@@ -126,6 +127,7 @@ class Daemon {
   private openvisio: OpenVisioHealth = { status: "unknown" };
   private persistenceDegraded = false;
   private probePromise: Promise<OpenVisioHealth> | null = null;
+  private recommendationInFlight: Promise<void> | null = null;
   private closed = false;
   private readonly startedAtMs = Date.now();
   private portValue = 0;
@@ -443,6 +445,7 @@ class Daemon {
       await this.persist();
       this.events.broadcast("action-result", success);
       this.events.broadcast("snapshot", this.snapshot());
+      this.maybeAutoRecommend(envelope.action, applied.sessionStarted === true);
       return success;
     } catch (error) {
       const typed = toTypedError(error);
@@ -459,6 +462,50 @@ class Daemon {
       await this.persist();
       return failure;
     }
+  }
+
+  /**
+   * Recommendations are a daemon concern now, so hooks and watchers get the
+   * same behavior as the MCP tools. Generation is detached from the action
+   * response; the snapshot reports pending/ready/error.
+   */
+  private maybeAutoRecommend(action: Action, sessionStarted: boolean): void {
+    if (!this.recommendation || !this.state.session) return;
+    if (!this.state.preferences.autoRecommend) return;
+
+    let force = false;
+    if (action.type === "ensure_wait") {
+      force = action.input.recommend === true;
+      if (!sessionStarted && !force && this.state.session.status !== "waiting_for_human") return;
+    } else if (action.type === "update_wait") {
+      if (this.state.session.status !== "waiting_for_human") return;
+      force = true;
+    } else {
+      return;
+    }
+
+    if (!force && this.state.recommendationStatus === "ready") return;
+    if (this.recommendationInFlight) return;
+
+    // Mark the pass as pending before generation starts, so a client that
+    // reads the snapshot after a hook signal can tell old quests from the new
+    // pass and wait instead of announcing stale results.
+    if (this.state.recommendationStatus !== "pending") {
+      this.state = {
+        ...this.state,
+        recommendationStatus: "pending",
+        seq: this.state.seq + 1,
+      };
+      this.events.broadcast("snapshot", this.snapshot());
+    }
+
+    const requestId = `auto-${newToken(8)}`;
+    this.recommendationInFlight = this.applyRecommend(requestId, { refresh: force })
+      .then(() => undefined)
+      .catch(() => undefined)
+      .finally(() => {
+        this.recommendationInFlight = null;
+      });
   }
 
   private async applyRecommend(
@@ -729,6 +776,16 @@ class Daemon {
       this.server.close(() => resolvePromise());
       setTimeout(resolvePromise, 1000).unref();
     });
+    const intelligence = this.intelligence as IntelligencePort & {
+      close?: () => Promise<void> | void;
+    };
+    if (typeof intelligence.close === "function") {
+      try {
+        await intelligence.close();
+      } catch {
+        // Intel process teardown must not block daemon shutdown.
+      }
+    }
     await removeRuntimeFile(this.paths.runtimeFile(this.workspace), process.pid);
     await this.lock.release();
     await this.logger.info("daemon.stopped");

@@ -37,13 +37,41 @@ export async function fetchHealth(
 }
 
 export class DaemonClient {
-  constructor(readonly runtime: RuntimeFile) {}
+  readonly runtimeFile: string;
+
+  constructor(
+    public runtime: RuntimeFile,
+    runtimeFile: string = sidequestPaths().runtimeFile(runtime.workspace),
+  ) {
+    this.runtimeFile = runtimeFile;
+  }
 
   get url(): string {
     return this.runtime.url;
   }
 
-  private async request(path: string, init: RequestInit = {}): Promise<Response> {
+  /**
+   * Re-read the discovery file so a long-lived client survives a daemon
+   * restart on a new port (or a rotated runtime token). The daemon address is
+   * ephemeral by design; callers hold the client, not the address.
+   */
+  async refresh(): Promise<boolean> {
+    const next = await readRuntimeFile(this.runtimeFile);
+    if (!next || next.workspace !== this.runtime.workspace) return false;
+    const changed =
+      next.pid !== this.runtime.pid ||
+      next.url !== this.runtime.url ||
+      next.token !== this.runtime.token;
+    if (!changed) return false;
+    this.runtime = next;
+    return true;
+  }
+
+  private async request(
+    path: string,
+    init: RequestInit = {},
+    allowRetry = true,
+  ): Promise<Response> {
     let response: Response;
     try {
       response = await fetch(`${this.runtime.url}${path}`, {
@@ -57,6 +85,9 @@ export class DaemonClient {
         signal: AbortSignal.timeout(10_000),
       });
     } catch (error) {
+      if (allowRetry && (await this.refresh())) {
+        return this.request(path, init, false);
+      }
       throw new SidequestError(
         "INVALID_STATE",
         `sideQuest daemon is unreachable at ${this.runtime.url}.`,
@@ -64,6 +95,9 @@ export class DaemonClient {
       );
     }
     if (response.status === 401) {
+      if (allowRetry && (await this.refresh())) {
+        return this.request(path, init, false);
+      }
       throw new SidequestError("AUTH_REQUIRED", "Daemon rejected the runtime token.");
     }
     return response;
@@ -126,14 +160,29 @@ export class DaemonClient {
     return body.openvisio;
   }
 
-  async subscribe(onEvent: (event: DaemonEvent) => void, signal: AbortSignal): Promise<void> {
-    const response = await fetch(`${this.runtime.url}/api/events`, {
-      headers: {
-        Authorization: `Bearer ${this.runtime.token}`,
-        Accept: "text/event-stream",
-      },
-      signal,
-    });
+  async subscribe(
+    onEvent: (event: DaemonEvent) => void,
+    signal: AbortSignal,
+    allowRetry = true,
+  ): Promise<void> {
+    let response: Response;
+    try {
+      response = await fetch(`${this.runtime.url}/api/events`, {
+        headers: {
+          Authorization: `Bearer ${this.runtime.token}`,
+          Accept: "text/event-stream",
+        },
+        signal,
+      });
+    } catch (error) {
+      if (allowRetry && !signal.aborted && (await this.refresh())) {
+        return this.subscribe(onEvent, signal, false);
+      }
+      throw error;
+    }
+    if (response.status === 401 && allowRetry && (await this.refresh())) {
+      return this.subscribe(onEvent, signal, false);
+    }
     if (!response.ok) {
       throw new SidequestError("INVALID_STATE", "Could not subscribe to daemon events.");
     }
@@ -224,7 +273,7 @@ export async function ensureDaemon(options: EnsureDaemonOptions): Promise<Daemon
 
   const existing = await readRuntimeFile(runtimeFile);
   if (existing) {
-    const client = new DaemonClient(existing);
+    const client = new DaemonClient(existing, runtimeFile);
     try {
       await client.health();
       if (existing.workspace !== workspace) {
@@ -252,7 +301,7 @@ export async function ensureDaemon(options: EnsureDaemonOptions): Promise<Daemon
   while (Date.now() < deadline) {
     const runtime = await readRuntimeFile(runtimeFile);
     if (runtime) {
-      const client = new DaemonClient(runtime);
+      const client = new DaemonClient(runtime, runtimeFile);
       try {
         await client.health();
         if (runtime.workspace !== workspace) {

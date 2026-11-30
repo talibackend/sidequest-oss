@@ -56,6 +56,8 @@ export function isOriginAllowed(origin: string | undefined, port: number): boole
  * Owns the runtime bearer token, browser session cookies, and short-lived
  * one-time web exchange tokens.
  */
+const WEB_EXCHANGE_TTL_MS = 10 * 60_000;
+
 export class AuthState {
   readonly runtimeToken: string;
   private readonly cookies = new Set<string>();
@@ -75,7 +77,7 @@ export class AuthState {
 
   createWebSession(port: number): WebSession {
     const token = newToken();
-    const expires = Date.now() + 60_000;
+    const expires = Date.now() + WEB_EXCHANGE_TTL_MS;
     this.oneTime.set(token, expires);
     return {
       token,

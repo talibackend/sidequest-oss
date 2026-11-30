@@ -88,6 +88,7 @@ describe("MCP agent surface", () => {
     for (const name of [
       "sidequest_get_status",
       "sidequest_start_wait",
+      "sidequest_ensure_wait",
       "sidequest_update_wait",
       "sidequest_end_wait",
       "sidequest_recommend_quests",
