@@ -13,7 +13,7 @@ import type {
 import { ACTION_ERROR_HTTP } from "../shared/http-status.js";
 import { SidequestError, toTypedError } from "../shared/errors.js";
 import { newToken } from "../shared/ids.js";
-import { buildArcadeViewState } from "../shared/view-model.js";
+import { buildAlertCounts, buildArcadeViewState, buildWaitWindow } from "../shared/view-model.js";
 import { DISABLED_OPENVISIO, type IntelligencePort } from "../intelligence/port.js";
 import { OpenVisioClient } from "../intelligence/openvisio-client.js";
 import { loadConfig } from "../intelligence/config.js";
@@ -22,7 +22,7 @@ import { JsonFileStore } from "../store/json-store.js";
 import { acquireWorkspaceLock, removeRuntimeFile, writeRuntimeFile } from "../store/lock.js";
 import { migratePersistedState } from "../store/migrations.js";
 import { canonicalWorkspace, sidequestPaths } from "../store/paths.js";
-import { applyAction } from "./actions.js";
+import { applyAction, sweepExpiredQuests } from "./actions.js";
 import { AuthState, isHostAllowed, isOriginAllowed } from "./auth.js";
 import { CURRENT_PROTOCOL, CURRENT_SCHEMA, type RuntimeFile } from "./discovery.js";
 import { EventHub } from "./events.js";
@@ -140,7 +140,7 @@ class Daemon {
     this.now = options.now ?? (() => new Date());
     this.logger = new DaemonLogger(paths.logFile);
     this.auth = new AuthState(newToken());
-    this.store = new JsonFileStore(
+    this.store = new JsonFileStore<PersistedState>(
       join(paths.workspaceDir(this.workspace), "state.json"),
       PersistedStateSchema,
       createEmptyState,
@@ -175,7 +175,7 @@ class Daemon {
     }
 
     try {
-      const store = new JsonFileStore(
+      const store = new JsonFileStore<PersistedState>(
         join(workspaceDir, "state.json"),
         PersistedStateSchema,
         createEmptyState,
@@ -329,9 +329,11 @@ class Daemon {
     return {
       seq: this.state.seq,
       session,
+      wait: buildWaitWindow(session, this.now()),
       recommendationStatus: this.state.recommendationStatus,
       quests: this.state.quests,
       alerts,
+      alertCounts: buildAlertCounts(alerts),
       preferences: this.state.preferences,
       arcade: buildArcadeViewState(session, alerts),
       health: {
@@ -350,6 +352,15 @@ class Daemon {
       this.persistenceDegraded = true;
       await this.logger.error("state.save_failed", { code: toTypedError(error).code });
     }
+  }
+
+  /** Lazily expire recommended quests whose TTL has passed. */
+  private async sweepExpired(): Promise<void> {
+    const swept = sweepExpiredQuests(this.state, this.now());
+    if (!swept.changed) return;
+    this.state = { ...swept.state, seq: this.state.seq + 1 };
+    await this.persist();
+    this.events.broadcast("snapshot", this.snapshot());
   }
 
   async probeIntelligence(): Promise<OpenVisioHealth> {
@@ -380,6 +391,7 @@ class Daemon {
       };
     }
     const envelope = parsed.data;
+    await this.sweepExpired();
 
     const prior = this.state.requestResults[envelope.requestId];
     if (prior) return prior;
@@ -488,6 +500,7 @@ class Daemon {
     }
 
     if (url.pathname === "/api/snapshot" && method === "GET") {
+      await this.sweepExpired();
       const sinceParam = url.searchParams.get("since");
       const since = sinceParam === null || sinceParam === "" ? Number.NaN : Number(sinceParam);
       if (Number.isInteger(since) && since === this.state.seq) {
