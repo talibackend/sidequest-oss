@@ -11,15 +11,16 @@ sideQuest runs one local daemon and exposes it through three views:
 It uses [OpenVisio MCP](https://www.npmjs.com/package/@openvisio/mcp) for codebase intelligence and
 never indexes the repository itself.
 
-> **Status:** Phase 0 foundation. The process model, shared contract, state skeleton, MCP bridge, TUI
-> spike, web spike, and OpenVisio handshake exist. Quests, ranking, and the arcade arrive in later
-> phases. See [`docs/plans/README.md`](./docs/plans/README.md).
+> **Status:** Phase 1 domain foundation. The process model, shared contract, session/quest/alert
+> state machine, idempotent action API, local store, and fake intelligence loop exist. Real OpenVisio
+> recommendations, ranking, and the arcade arrive in later phases. See
+> [`docs/plans/README.md`](./docs/plans/README.md).
 
 ## Requirements
 
 - Node.js 20 or newer
 - An MCP client for the agent view
-- OpenVisio MCP configured for recommendations (optional in Phase 0)
+- OpenVisio MCP configured for recommendations (optional in Phase 1)
 
 ## Quick start
 

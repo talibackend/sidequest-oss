@@ -88,6 +88,8 @@ export const QuestSchema = z
     action: QuestActionSchema.optional(),
     createdAt: z.string(),
     expiresAt: z.string(),
+    acceptedAt: z.string().optional(),
+    completedAt: z.string().optional(),
     feedback: QuestFeedbackSchema.optional(),
   })
   .strict();
@@ -216,7 +218,8 @@ export const UpdatePreferencesPatchSchema = z
     tuiTheme: z.enum(["auto", "light", "dark"]).optional(),
     alertSoundEnabled: z.boolean().optional(),
   })
-  .strict();
+  // Unknown fields are ignored; invalid values still fail validation.
+  .strip();
 export type UpdatePreferencesPatch = z.infer<typeof UpdatePreferencesPatchSchema>;
 
 export const StartWaitInputSchema = z
@@ -312,6 +315,7 @@ export const ActionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("resolve_alert"), alertId: z.string().min(1).max(200) }).strict(),
   z.object({ type: z.literal("set_engagement"), engagement: EngagementSchema }).strict(),
   z.object({ type: z.literal("update_preferences"), patch: UpdatePreferencesPatchSchema }).strict(),
+  z.object({ type: z.literal("reset_preferences") }).strict(),
 ]);
 export type Action = z.infer<typeof ActionSchema>;
 
@@ -335,6 +339,25 @@ export const ArcadeViewStateSchema = z
   .strict();
 export type ArcadeViewState = z.infer<typeof ArcadeViewStateSchema>;
 
+export const WaitWindowSchema = z
+  .object({
+    elapsedMinutes: z.number().nonnegative(),
+    /** Remaining minutes, clamped at zero. Null when the host supplied no estimate. */
+    remainingMinutes: z.number().nonnegative().nullable(),
+    /** True when the session has been inactive longer than the stale threshold. */
+    stale: z.boolean(),
+  })
+  .strict();
+export type WaitWindow = z.infer<typeof WaitWindowSchema>;
+
+export const AlertCountsSchema = z
+  .object({
+    unread: z.number().int().nonnegative(),
+    unresolved: z.number().int().nonnegative(),
+  })
+  .strict();
+export type AlertCounts = z.infer<typeof AlertCountsSchema>;
+
 export const ViewHealthSchema = z
   .object({
     daemon: z.enum(["ok", "degraded"]),
@@ -348,9 +371,11 @@ export const ViewSnapshotSchema = z
   .object({
     seq: z.number().int().nonnegative(),
     session: SessionSchema.nullable(),
+    wait: WaitWindowSchema.nullable(),
     recommendationStatus: RecommendationStatusSchema,
     quests: z.array(QuestSchema),
     alerts: z.array(AlertSchema),
+    alertCounts: AlertCountsSchema,
     preferences: PreferencesSchema,
     arcade: ArcadeViewStateSchema,
     health: ViewHealthSchema,
