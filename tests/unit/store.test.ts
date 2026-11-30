@@ -10,9 +10,14 @@ import { createEmptyState, PersistedStateSchema } from "../../src/daemon/state.j
 import { createTempWorkspace } from "../helpers/temp-fs.js";
 
 function stateStore(path: string): JsonFileStore<ReturnType<typeof createEmptyState>> {
-  return new JsonFileStore(path, PersistedStateSchema, createEmptyState, {
-    migrate: migratePersistedState,
-  });
+  return new JsonFileStore<ReturnType<typeof createEmptyState>>(
+    path,
+    PersistedStateSchema,
+    createEmptyState,
+    {
+      migrate: migratePersistedState,
+    },
+  );
 }
 
 describe("state store", () => {

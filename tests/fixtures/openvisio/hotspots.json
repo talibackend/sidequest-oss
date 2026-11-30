@@ -1,0 +1,22 @@
+{
+  "hotspots": [
+    {
+      "path": "src/parser.ts",
+      "line": 42,
+      "symbol": "parse",
+      "score": 0.92,
+      "churn": 14,
+      "centrality": 0.81,
+      "note": "High churn and high centrality."
+    },
+    {
+      "path": "src/agent-owned.ts",
+      "line": 7,
+      "symbol": "agentOwned",
+      "score": 0.61,
+      "churn": 4,
+      "centrality": 0.35,
+      "note": "Touched by the active agent task."
+    }
+  ]
+}

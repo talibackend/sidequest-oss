@@ -45,6 +45,8 @@ export const EvidenceAnchorSchema = z
     line: z.number().int().positive().optional(),
     symbol: z.string().max(500).optional(),
     tool: z.string().min(1).max(100),
+    query: z.string().max(1000).optional(),
+    fetchedAt: z.string().optional(),
     note: z.string().max(500).optional(),
   })
   .strict();
@@ -78,6 +80,14 @@ export const QuestSchema = z
     difficulty: z.enum(["small", "medium"]),
     conflict: ConflictRiskSchema,
     status: QuestStatusSchema,
+    /** Candidate template that produced this quest; used for local calibration. */
+    template: z.string().max(100).optional(),
+    /** How confident the local time estimate is. Never a precision claim. */
+    estimateConfidence: z.enum(["high", "medium", "low"]).optional(),
+    /** Set when recommendations were rebuilt after a refresh and the quest was carried over. */
+    stale: z.boolean().optional(),
+    /** Stable key used to deduplicate recommendations across refreshes. */
+    dedupeKey: z.string().max(500).optional(),
     source: z
       .object({
         tool: z.string().max(100),
@@ -88,6 +98,8 @@ export const QuestSchema = z
     action: QuestActionSchema.optional(),
     createdAt: z.string(),
     expiresAt: z.string(),
+    acceptedAt: z.string().optional(),
+    completedAt: z.string().optional(),
     feedback: QuestFeedbackSchema.optional(),
   })
   .strict();
@@ -216,7 +228,8 @@ export const UpdatePreferencesPatchSchema = z
     tuiTheme: z.enum(["auto", "light", "dark"]).optional(),
     alertSoundEnabled: z.boolean().optional(),
   })
-  .strict();
+  // Unknown fields are ignored; invalid values still fail validation.
+  .strip();
 export type UpdatePreferencesPatch = z.infer<typeof UpdatePreferencesPatchSchema>;
 
 export const StartWaitInputSchema = z
@@ -310,8 +323,15 @@ export const ActionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("report_alert"), event: AgentAttentionEventSchema }).strict(),
   z.object({ type: z.literal("dismiss_alert"), alertId: z.string().min(1).max(200) }).strict(),
   z.object({ type: z.literal("resolve_alert"), alertId: z.string().min(1).max(200) }).strict(),
-  z.object({ type: z.literal("set_engagement"), engagement: EngagementSchema }).strict(),
+  z
+    .object({
+      type: z.literal("set_engagement"),
+      engagement: EngagementSchema,
+      gameId: z.string().max(200).optional(),
+    })
+    .strict(),
   z.object({ type: z.literal("update_preferences"), patch: UpdatePreferencesPatchSchema }).strict(),
+  z.object({ type: z.literal("reset_preferences") }).strict(),
 ]);
 export type Action = z.infer<typeof ActionSchema>;
 
@@ -335,6 +355,25 @@ export const ArcadeViewStateSchema = z
   .strict();
 export type ArcadeViewState = z.infer<typeof ArcadeViewStateSchema>;
 
+export const WaitWindowSchema = z
+  .object({
+    elapsedMinutes: z.number().nonnegative(),
+    /** Remaining minutes, clamped at zero. Null when the host supplied no estimate. */
+    remainingMinutes: z.number().nonnegative().nullable(),
+    /** True when the session has been inactive longer than the stale threshold. */
+    stale: z.boolean(),
+  })
+  .strict();
+export type WaitWindow = z.infer<typeof WaitWindowSchema>;
+
+export const AlertCountsSchema = z
+  .object({
+    unread: z.number().int().nonnegative(),
+    unresolved: z.number().int().nonnegative(),
+  })
+  .strict();
+export type AlertCounts = z.infer<typeof AlertCountsSchema>;
+
 export const ViewHealthSchema = z
   .object({
     daemon: z.enum(["ok", "degraded"]),
@@ -348,9 +387,11 @@ export const ViewSnapshotSchema = z
   .object({
     seq: z.number().int().nonnegative(),
     session: SessionSchema.nullable(),
+    wait: WaitWindowSchema.nullable(),
     recommendationStatus: RecommendationStatusSchema,
     quests: z.array(QuestSchema),
     alerts: z.array(AlertSchema),
+    alertCounts: AlertCountsSchema,
     preferences: PreferencesSchema,
     arcade: ArcadeViewStateSchema,
     health: ViewHealthSchema,
@@ -408,6 +449,7 @@ export const OpenVisioHealthSchema = z
     checkedAt: z.string().optional(),
     toolCount: z.number().int().nonnegative().optional(),
     tools: z.array(z.string().max(100)).max(100).optional(),
+    missingTools: z.array(z.string().max(100)).max(100).optional(),
     verifiedTool: z.string().max(100).optional(),
     error: z
       .object({

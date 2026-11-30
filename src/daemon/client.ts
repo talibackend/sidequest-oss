@@ -216,27 +216,33 @@ async function spawnDaemon(options: EnsureDaemonOptions, home: string): Promise<
 export async function ensureDaemon(options: EnsureDaemonOptions): Promise<DaemonClient> {
   const paths = sidequestPaths(options.home);
   const workspace = await canonicalWorkspace(options.workspace);
-  await ensurePrivateDir(dirname(paths.runtimeFile));
+  const runtimeFile = paths.runtimeFile(workspace);
+  await ensurePrivateDir(paths.home);
+  await ensurePrivateDir(dirname(runtimeFile));
   const timeoutMs = options.timeoutMs ?? 10_000;
   const deadline = Date.now() + timeoutMs;
 
-  const existing = await readRuntimeFile(paths.runtimeFile);
+  const existing = await readRuntimeFile(runtimeFile);
   if (existing) {
     const client = new DaemonClient(existing);
     try {
       await client.health();
       if (existing.workspace !== workspace) {
-        throw new SidequestError(
-          "CONFLICT",
-          `A sideQuest daemon for ${existing.workspace} is already running. Stop it before starting a daemon for another workspace.`,
-        );
+        if (processAlive(existing.pid)) {
+          throw new SidequestError(
+            "CONFLICT",
+            `A sideQuest daemon for ${existing.workspace} is already registered for this workspace.`,
+          );
+        }
+        await fs.rm(runtimeFile, { force: true });
+      } else {
+        return client;
       }
-      return client;
     } catch (error) {
       if (error instanceof SidequestError && error.code !== "INVALID_STATE") throw error;
-      const current = await readRuntimeFile(paths.runtimeFile);
+      const current = await readRuntimeFile(runtimeFile);
       if (current?.token === existing.token && !processAlive(existing.pid)) {
-        await fs.rm(paths.runtimeFile, { force: true });
+        await fs.rm(runtimeFile, { force: true });
       }
     }
   }
@@ -244,7 +250,7 @@ export async function ensureDaemon(options: EnsureDaemonOptions): Promise<Daemon
   await spawnDaemon({ ...options, workspace }, paths.home);
 
   while (Date.now() < deadline) {
-    const runtime = await readRuntimeFile(paths.runtimeFile);
+    const runtime = await readRuntimeFile(runtimeFile);
     if (runtime) {
       const client = new DaemonClient(runtime);
       try {
@@ -252,7 +258,7 @@ export async function ensureDaemon(options: EnsureDaemonOptions): Promise<Daemon
         if (runtime.workspace !== workspace) {
           throw new SidequestError(
             "CONFLICT",
-            `A sideQuest daemon for ${runtime.workspace} is already running.`,
+            `A sideQuest daemon for ${runtime.workspace} is already registered for this workspace.`,
           );
         }
         return client;

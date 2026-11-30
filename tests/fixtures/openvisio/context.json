@@ -1,0 +1,15 @@
+{
+  "context": {
+    "task": "Refactor the parser",
+    "files": ["src/parser.ts"],
+    "symbols": ["parse"],
+    "hotspots": [
+      {
+        "path": "src/parser.ts",
+        "line": 42,
+        "symbol": "parse",
+        "score": 0.92
+      }
+    ]
+  }
+}

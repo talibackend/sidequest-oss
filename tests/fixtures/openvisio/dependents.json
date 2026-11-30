@@ -1,0 +1,18 @@
+{
+  "dependents": [
+    {
+      "from": "src/consumer.ts",
+      "to": "src/parser.ts",
+      "kind": "import",
+      "path": "src/consumer.ts",
+      "line": 3
+    },
+    {
+      "from": "src/agent-owned.ts",
+      "to": "src/parser.ts",
+      "kind": "call",
+      "path": "src/agent-owned.ts",
+      "line": 19
+    }
+  ]
+}

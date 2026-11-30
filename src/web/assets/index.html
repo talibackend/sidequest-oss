@@ -8,82 +8,294 @@
     <link rel="stylesheet" href="/assets/styles.css" />
   </head>
   <body>
+    <a class="skip-link" href="#main">Skip to content</a>
     <header>
       <p class="eyebrow">sideQuest</p>
       <h1>Wait time, used well.</h1>
-      <p class="subtitle">
-        Local-only view of the wait session. Quests and the arcade arrive in later phases.
-      </p>
       <p class="connection" id="connection" role="status" aria-live="polite">Connecting…</p>
+      <nav aria-label="Views">
+        <button type="button" data-view="dashboard" aria-current="page">Dashboard</button>
+        <button type="button" data-view="quests">Quests</button>
+        <button type="button" data-view="alerts">
+          Alerts <span id="alert-badge" class="badge"></span>
+        </button>
+        <button type="button" data-view="preferences">Preferences</button>
+        <button type="button" data-view="arcade">Arcade</button>
+      </nav>
     </header>
 
-    <main>
-      <section aria-labelledby="session-heading" class="card">
+    <main id="main">
+      <section id="view-dashboard" class="view" aria-labelledby="session-heading">
         <h2 id="session-heading">Session</h2>
-        <dl class="facts">
-          <div>
-            <dt>Status</dt>
-            <dd id="session-status">—</dd>
-          </div>
-          <div>
-            <dt>Workspace</dt>
-            <dd id="session-workspace">—</dd>
-          </div>
-          <div>
-            <dt>Engagement</dt>
-            <dd id="session-engagement">—</dd>
-          </div>
-          <div>
-            <dt>Started</dt>
-            <dd id="session-started">—</dd>
-          </div>
-        </dl>
-        <div class="actions">
-          <button type="button" id="start-wait">Start wait</button>
-          <button type="button" id="end-wait" class="secondary">End wait</button>
-          <button type="button" id="toggle-quiet" class="secondary">Toggle quiet mode</button>
+        <div class="grid">
+          <section class="card" aria-labelledby="session-card-heading">
+            <h3 id="session-card-heading">Agent wait</h3>
+            <dl class="facts">
+              <div>
+                <dt>Status</dt>
+                <dd id="session-status">—</dd>
+              </div>
+              <div>
+                <dt>Workspace</dt>
+                <dd id="session-workspace">—</dd>
+              </div>
+              <div>
+                <dt>Engagement</dt>
+                <dd id="session-engagement">—</dd>
+              </div>
+              <div>
+                <dt>Elapsed</dt>
+                <dd id="session-elapsed">—</dd>
+              </div>
+              <div>
+                <dt>Remaining</dt>
+                <dd id="session-remaining">—</dd>
+              </div>
+              <div>
+                <dt>Task</dt>
+                <dd id="session-task">—</dd>
+              </div>
+            </dl>
+            <div class="actions">
+              <button type="button" id="start-wait">Start wait</button>
+              <button type="button" id="end-wait" class="secondary">End wait</button>
+            </div>
+          </section>
+          <section class="card" aria-labelledby="health-heading">
+            <h2 id="health-heading">Health</h2>
+            <dl class="facts">
+              <div>
+                <dt>Daemon</dt>
+                <dd id="health-daemon">—</dd>
+              </div>
+              <div>
+                <dt>OpenVisio</dt>
+                <dd id="health-openvisio">—</dd>
+              </div>
+              <div>
+                <dt>State</dt>
+                <dd id="health-state">—</dd>
+              </div>
+              <div>
+                <dt>Recommendations</dt>
+                <dd id="health-recommendations">—</dd>
+              </div>
+              <div>
+                <dt>Sequence</dt>
+                <dd id="health-seq">—</dd>
+              </div>
+            </dl>
+            <p class="message" id="message" role="status" aria-live="polite"></p>
+          </section>
         </div>
-        <p class="message" id="message" role="status" aria-live="polite"></p>
+        <section class="card" aria-labelledby="up-next-heading">
+          <h2 id="up-next-heading">Up next</h2>
+          <ul id="dashboard-quests" class="quest-list">
+            <li class="empty">No quests yet.</li>
+          </ul>
+        </section>
       </section>
 
-      <section aria-labelledby="health-heading" class="card">
-        <h2 id="health-heading">Health</h2>
-        <dl class="facts">
-          <div>
-            <dt>Daemon</dt>
-            <dd id="health-daemon">—</dd>
-          </div>
-          <div>
-            <dt>OpenVisio</dt>
-            <dd id="health-openvisio">—</dd>
-          </div>
-          <div>
-            <dt>State</dt>
-            <dd id="health-state">—</dd>
-          </div>
-          <div>
-            <dt>Alerts</dt>
-            <dd id="health-alerts">—</dd>
-          </div>
-          <div>
-            <dt>Sequence</dt>
-            <dd id="health-seq">—</dd>
-          </div>
-        </dl>
+      <section id="view-quests" class="view" aria-labelledby="quests-heading" hidden>
+        <h2 id="quests-heading">Quests</h2>
+        <p class="hint">
+          Ranked by sideQuest. Every quest shows why it was chosen and whether it is safe while the
+          agent works.
+        </p>
+        <div class="actions">
+          <button type="button" id="refresh-quests">Refresh recommendations</button>
+        </div>
+        <div class="split">
+          <ul id="quest-list" class="quest-list" aria-label="Recommended quests"></ul>
+          <article id="quest-detail" class="card detail" aria-live="polite">
+            <p class="empty">Select a quest to see its rationale and evidence.</p>
+          </article>
+        </div>
       </section>
 
-      <section aria-labelledby="alerts-heading" class="card">
+      <section id="view-alerts" class="view" aria-labelledby="alerts-heading" hidden>
         <h2 id="alerts-heading">Alerts</h2>
-        <ul id="alert-list" class="alerts">
-          <li class="empty">No alerts.</li>
-        </ul>
+        <p class="hint">
+          Dismissing hides an alert but leaves it unresolved. Resolving never resumes a game.
+        </p>
+        <ul id="alert-list" class="alerts"></ul>
+      </section>
+
+      <section id="view-preferences" class="view" aria-labelledby="preferences-heading" hidden>
+        <h2 id="preferences-heading">Preferences</h2>
+        <form id="preferences-form" class="card">
+          <label
+            ><input type="checkbox" name="autoRecommend" /> Generate recommendations when a wait
+            starts</label
+          >
+          <label
+            ><input type="checkbox" name="autoPauseEnabled" /> Pause an active game for actionable
+            agent events</label
+          >
+          <label
+            ><input type="checkbox" name="criticalAlwaysInterrupts" /> Critical events always
+            interrupt</label
+          >
+          <label><input type="checkbox" name="quietMode" /> Quiet mode (no notifications)</label>
+          <label
+            ><input type="checkbox" name="alertSoundEnabled" /> Alert sound (off by default)</label
+          >
+          <fieldset>
+            <legend>Pause on</legend>
+            <label
+              ><input type="checkbox" name="pause-clarification_required" /> Clarification
+              required</label
+            >
+            <label
+              ><input type="checkbox" name="pause-approval_required" /> Approval required</label
+            >
+            <label
+              ><input type="checkbox" name="pause-recoverable_error" /> Recoverable error</label
+            >
+            <label><input type="checkbox" name="pause-agent_failed" /> Agent failed</label>
+            <label><input type="checkbox" name="pause-completion" /> Pause on completion</label>
+            <label
+              ><input type="checkbox" name="pause-progress" disabled /> Progress (never
+              pauses)</label
+            >
+          </fieldset>
+          <label
+            >Max quest minutes <input type="number" name="maxQuestMinutes" min="1" max="480"
+          /></label>
+          <label
+            >Notification cadence
+            <select name="notificationCadence">
+              <option value="summary">Summary</option>
+              <option value="each_actionable">Each actionable event</option>
+            </select>
+          </label>
+          <fieldset>
+            <legend>Preferred quest types</legend>
+            <label><input type="checkbox" name="type-review" /> Review</label>
+            <label><input type="checkbox" name="type-test" /> Test</label>
+            <label><input type="checkbox" name="type-docs" /> Docs</label>
+            <label><input type="checkbox" name="type-triage" /> Triage</label>
+            <label><input type="checkbox" name="type-investigate" /> Investigate</label>
+            <label><input type="checkbox" name="type-orientation" /> Orientation</label>
+          </fieldset>
+          <div class="actions">
+            <button type="submit">Save preferences</button>
+            <button type="button" id="reset-preferences" class="secondary">
+              Reset to defaults
+            </button>
+          </div>
+          <p class="message" id="preferences-message" role="status" aria-live="polite"></p>
+        </form>
+      </section>
+
+      <section id="view-arcade" class="view" aria-labelledby="arcade-heading" hidden>
+        <h2 id="arcade-heading">Arcade</h2>
+        <p class="hint">
+          Games are optional. An actionable agent event pauses the game and preserves its exact
+          state. Nothing resumes automatically.
+        </p>
+        <div id="arcade-lobby" class="actions">
+          <button type="button" data-game="snake">Play Snake</button>
+          <button type="button" data-game="2048">Play 2048</button>
+          <button type="button" data-game="tetris">Play Tetris</button>
+          <button type="button" data-game="pong">Play Pong</button>
+          <button type="button" data-game="breakout">Play Breakout</button>
+          <button type="button" data-game="tictactoe">Play Tic-Tac-Toe</button>
+        </div>
+        <div id="arcade-game" class="card" hidden>
+          <div class="arcade-bar">
+            <strong id="game-title">Game</strong>
+            <span id="game-status" role="status" aria-live="polite">—</span>
+            <span id="game-score">Score 0</span>
+          </div>
+          <div class="actions">
+            <button type="button" id="game-pause" class="secondary">Pause</button>
+            <button type="button" id="game-resume">Resume game</button>
+            <button type="button" id="game-restart" class="secondary">Restart</button>
+            <button type="button" id="game-exit" class="secondary">Exit game</button>
+          </div>
+          <div id="snake-wrap" hidden>
+            <canvas
+              id="snake-canvas"
+              class="game-canvas"
+              width="480"
+              height="480"
+              aria-label="Snake board"
+            ></canvas>
+          </div>
+          <div id="board-2048" class="board-2048" aria-label="2048 board" hidden></div>
+          <div id="tetris-wrap" hidden>
+            <canvas
+              id="tetris-canvas"
+              class="game-canvas"
+              width="300"
+              height="600"
+              aria-label="Tetris board"
+            ></canvas>
+          </div>
+          <div id="pong-wrap" hidden>
+            <canvas
+              id="pong-canvas"
+              class="game-canvas"
+              width="640"
+              height="360"
+              aria-label="Pong court"
+            ></canvas>
+          </div>
+          <div id="breakout-wrap" hidden>
+            <canvas
+              id="breakout-canvas"
+              class="game-canvas"
+              width="640"
+              height="420"
+              aria-label="Breakout board"
+            ></canvas>
+          </div>
+          <div id="board-ttt" class="board-ttt" aria-label="Tic-Tac-Toe board" hidden></div>
+          <p class="message" id="game-message" role="status" aria-live="polite"></p>
+          <p class="hint" id="game-help">Arrow keys or WASD control the game.</p>
+        </div>
+        <p class="hint">
+          Leaving or refreshing this page loses in-memory game state. sideQuest does not store game
+          snapshots.
+        </p>
       </section>
     </main>
 
+    <div
+      id="overlay"
+      class="overlay"
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby="overlay-title"
+      hidden
+    >
+      <div class="overlay-card">
+        <p class="eyebrow" id="overlay-priority">Agent event</p>
+        <h2 id="overlay-title">Agent needs attention</h2>
+        <p id="overlay-summary"></p>
+        <p class="hint">
+          The game is paused and its state is preserved. Dismissing does not resolve the alert.
+        </p>
+        <div class="actions">
+          <a
+            id="overlay-review"
+            class="button-link"
+            href="#"
+            target="_blank"
+            rel="noopener noreferrer"
+            hidden
+            >Review request</a
+          >
+          <button type="button" id="overlay-dismiss">Dismiss for now</button>
+        </div>
+      </div>
+    </div>
+
     <footer>
       <p>
-        Authentication uses a one-time token exchanged for an HttpOnly cookie. This page binds to
-        127.0.0.1 and loads no remote assets.
+        Local-only. Authentication uses a one-time token exchanged for an HttpOnly cookie. No remote
+        assets, analytics, or telemetry.
       </p>
     </footer>
 

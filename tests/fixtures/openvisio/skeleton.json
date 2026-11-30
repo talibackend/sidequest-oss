@@ -1,0 +1,10 @@
+{
+  "skeleton": {
+    "files": ["src/parser.ts", "src/cli.ts", "src/lexer.ts"],
+    "modules": ["src", "tests"],
+    "symbols": [
+      { "name": "parse", "path": "src/parser.ts", "line": 42 },
+      { "name": "parseFile", "path": "src/cli.ts", "line": 10 }
+    ]
+  }
+}

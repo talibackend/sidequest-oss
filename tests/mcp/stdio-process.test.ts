@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createTempWorkspace, type TempWorkspace } from "../helpers/temp-fs.js";
 import { spawnInPty } from "../helpers/pty.js";
 import { CLI_PATH as cli, TSX_ARGS as tsxImport } from "../helpers/tsx.js";
+import { workspaceHash } from "../../src/store/paths.js";
 
 interface LineReader {
   next(timeoutMs?: number): Promise<string>;
@@ -66,7 +67,13 @@ afterEach(async () => {
 
 async function killDaemonFor(temp: TempWorkspace): Promise<void> {
   try {
-    const runtime = JSON.parse(await fs.readFile(join(temp.home, "runtime.json"), "utf8")) as {
+    const runtimePath = join(
+      temp.home,
+      "workspaces",
+      workspaceHash(temp.workspace),
+      "runtime.json",
+    );
+    const runtime = JSON.parse(await fs.readFile(runtimePath, "utf8")) as {
       pid: number;
     };
     try {

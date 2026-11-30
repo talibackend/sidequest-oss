@@ -1,0 +1,16 @@
+{
+  "matches": [
+    {
+      "path": "src/parser.ts",
+      "line": 88,
+      "marker": "TODO",
+      "snippet": "// TODO: replace the backtracking fallback."
+    },
+    {
+      "path": "src/types.ts",
+      "line": 12,
+      "marker": "FIXME",
+      "snippet": "// FIXME: narrow the result type."
+    }
+  ]
+}

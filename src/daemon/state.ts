@@ -2,14 +2,17 @@ import { z } from "zod";
 import {
   ActionResultSchema,
   AlertSchema,
-  PreferencesSchema,
   QuestSchema,
   RecommendationStatusSchema,
   SCHEMA_VERSION,
   SessionSchema,
-  DEFAULT_PREFERENCES,
 } from "../shared/schema.js";
 import type { Alert, Preferences, Quest, Session } from "../shared/schema.js";
+import { clonePreferences, sanitizePreferences } from "../domain/preferences.js";
+
+const PreferencesStateSchema: z.ZodType<Preferences, z.ZodTypeDef, unknown> = z
+  .unknown()
+  .transform((value) => sanitizePreferences(value));
 
 export const PersistedStateSchema = z
   .object({
@@ -19,7 +22,7 @@ export const PersistedStateSchema = z
     recommendationStatus: RecommendationStatusSchema,
     quests: z.array(QuestSchema),
     alerts: z.array(AlertSchema),
-    preferences: PreferencesSchema,
+    preferences: PreferencesStateSchema,
     requestResults: z.record(z.string(), ActionResultSchema),
     recoveredAt: z.string().optional(),
   })
@@ -27,13 +30,7 @@ export const PersistedStateSchema = z
 
 export type PersistedState = z.infer<typeof PersistedStateSchema>;
 
-export function clonePreferences(preferences: Preferences = DEFAULT_PREFERENCES): Preferences {
-  return {
-    ...preferences,
-    pauseCategories: { ...preferences.pauseCategories },
-    preferredQuestTypes: [...preferences.preferredQuestTypes],
-  };
-}
+export { clonePreferences };
 
 export function createEmptyState(): PersistedState {
   return {

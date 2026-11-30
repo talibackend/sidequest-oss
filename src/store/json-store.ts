@@ -1,6 +1,6 @@
 import { promises as fs } from "node:fs";
 import { dirname } from "node:path";
-import type { ZodType } from "zod";
+import type { ZodType, ZodTypeDef } from "zod";
 import { atomicWriteFile } from "./atomic.js";
 
 export interface LoadResult<T> {
@@ -22,7 +22,7 @@ export class JsonFileStore<T> {
 
   constructor(
     readonly path: string,
-    private readonly schema: ZodType<T>,
+    private readonly schema: ZodType<T, ZodTypeDef, unknown>,
     private readonly createDefault: () => T,
     options: JsonFileStoreOptions = {},
   ) {

@@ -13,16 +13,23 @@ import type {
 import { ACTION_ERROR_HTTP } from "../shared/http-status.js";
 import { SidequestError, toTypedError } from "../shared/errors.js";
 import { newToken } from "../shared/ids.js";
-import { buildArcadeViewState } from "../shared/view-model.js";
-import { DISABLED_OPENVISIO, type IntelligencePort } from "../intelligence/port.js";
+import { buildAlertCounts, buildArcadeViewState, buildWaitWindow } from "../shared/view-model.js";
+import {
+  DISABLED_OPENVISIO,
+  type CodebaseIntelligencePort,
+  type IntelligencePort,
+} from "../intelligence/port.js";
 import { OpenVisioClient } from "../intelligence/openvisio-client.js";
+import { OpenVisioAdapter } from "../intelligence/openvisio-adapter.js";
+import { RecommendationService, type RecommendationOutcome } from "../recommend/service.js";
+import { expireSupersededQuests } from "../domain/quest.js";
 import { loadConfig } from "../intelligence/config.js";
 import { ensurePrivateDir } from "../store/atomic.js";
 import { JsonFileStore } from "../store/json-store.js";
 import { acquireWorkspaceLock, removeRuntimeFile, writeRuntimeFile } from "../store/lock.js";
 import { migratePersistedState } from "../store/migrations.js";
 import { canonicalWorkspace, sidequestPaths } from "../store/paths.js";
-import { applyAction } from "./actions.js";
+import { applyAction, sweepExpiredQuests } from "./actions.js";
 import { AuthState, isHostAllowed, isOriginAllowed } from "./auth.js";
 import { CURRENT_PROTOCOL, CURRENT_SCHEMA, type RuntimeFile } from "./discovery.js";
 import { EventHub } from "./events.js";
@@ -39,6 +46,8 @@ export interface DaemonOptions {
   port?: number;
   version?: string;
   intelligence?: IntelligencePort;
+  /** Optional prebuilt recommendation service; otherwise derived from intelligence. */
+  recommendation?: RecommendationService;
   probeOnStart?: boolean;
   now?: () => Date;
 }
@@ -106,11 +115,11 @@ class Daemon {
   private readonly logger: DaemonLogger;
   private readonly store: JsonFileStore<PersistedState>;
   private readonly lock: Awaited<ReturnType<typeof acquireWorkspaceLock>>;
-  private readonly globalLock: Awaited<ReturnType<typeof acquireWorkspaceLock>>;
   private readonly auth: AuthState;
   private readonly events = new EventHub();
   private readonly server: Server;
   private readonly intelligence: IntelligencePort;
+  private readonly recommendation: RecommendationService | undefined;
   private readonly now: () => Date;
   private state: PersistedState;
   private stateRecovered: boolean;
@@ -125,22 +134,22 @@ class Daemon {
     options: DaemonOptions,
     paths: ReturnType<typeof sidequestPaths>,
     lock: Awaited<ReturnType<typeof acquireWorkspaceLock>>,
-    globalLock: Awaited<ReturnType<typeof acquireWorkspaceLock>>,
     state: PersistedState,
     stateRecovered: boolean,
     intelligence: IntelligencePort,
+    recommendation: RecommendationService | undefined,
   ) {
     this.workspace = resolve(options.workspace);
     this.paths = paths;
     this.lock = lock;
-    this.globalLock = globalLock;
     this.state = state;
     this.stateRecovered = stateRecovered;
     this.intelligence = intelligence;
+    this.recommendation = recommendation;
     this.now = options.now ?? (() => new Date());
     this.logger = new DaemonLogger(paths.logFile);
     this.auth = new AuthState(newToken());
-    this.store = new JsonFileStore(
+    this.store = new JsonFileStore<PersistedState>(
       join(paths.workspaceDir(this.workspace), "state.json"),
       PersistedStateSchema,
       createEmptyState,
@@ -166,16 +175,9 @@ class Daemon {
     const workspaceDir = paths.workspaceDir(workspace);
     await ensurePrivateDir(workspaceDir);
     const lock = await acquireWorkspaceLock(workspaceDir, workspace);
-    let globalLock: Awaited<ReturnType<typeof acquireWorkspaceLock>>;
-    try {
-      globalLock = await acquireWorkspaceLock(paths.home, "sidequest-home");
-    } catch (error) {
-      await lock.release();
-      throw error;
-    }
 
     try {
-      const store = new JsonFileStore(
+      const store = new JsonFileStore<PersistedState>(
         join(workspaceDir, "state.json"),
         PersistedStateSchema,
         createEmptyState,
@@ -193,13 +195,20 @@ class Daemon {
           return { ...DISABLED_OPENVISIO, checkedAt: new Date().toISOString() };
         },
       };
+      let recommendation = options.recommendation;
       if (options.intelligence) {
         intelligence = options.intelligence;
+        if (!recommendation && isCodebaseIntelligencePort(options.intelligence)) {
+          recommendation = new RecommendationService(options.intelligence);
+        }
       } else {
         try {
           const config = await loadConfig(paths.configFile);
           if (config.openvisio && config.openvisio.transport !== "none") {
-            intelligence = new OpenVisioClient(config.openvisio, options.version ?? VERSION);
+            const client = new OpenVisioClient(config.openvisio, options.version ?? VERSION);
+            intelligence = client;
+            recommendation =
+              recommendation ?? new RecommendationService(new OpenVisioAdapter(client));
           }
         } catch {
           intelligence = {
@@ -221,10 +230,10 @@ class Daemon {
         { ...options, workspace },
         paths,
         lock,
-        globalLock,
         state,
         loaded.recovered,
         intelligence,
+        recommendation,
       );
 
       if (!options.intelligence) {
@@ -248,7 +257,6 @@ class Daemon {
       return daemon.createHandle(runtime);
     } catch (error) {
       await lock.release();
-      await globalLock.release();
       throw error;
     }
   }
@@ -288,7 +296,7 @@ class Daemon {
       workspace: this.workspace,
       url: `http://127.0.0.1:${this.portValue}`,
     };
-    await writeRuntimeFile(this.paths.runtimeFile, runtime);
+    await writeRuntimeFile(this.paths.runtimeFile(this.workspace), runtime);
     return runtime;
   }
 
@@ -329,9 +337,11 @@ class Daemon {
     return {
       seq: this.state.seq,
       session,
+      wait: buildWaitWindow(session, this.now()),
       recommendationStatus: this.state.recommendationStatus,
       quests: this.state.quests,
       alerts,
+      alertCounts: buildAlertCounts(alerts),
       preferences: this.state.preferences,
       arcade: buildArcadeViewState(session, alerts),
       health: {
@@ -350,6 +360,15 @@ class Daemon {
       this.persistenceDegraded = true;
       await this.logger.error("state.save_failed", { code: toTypedError(error).code });
     }
+  }
+
+  /** Lazily expire recommended quests whose TTL has passed. */
+  private async sweepExpired(): Promise<void> {
+    const swept = sweepExpiredQuests(this.state, this.now());
+    if (!swept.changed) return;
+    this.state = { ...swept.state, seq: this.state.seq + 1 };
+    await this.persist();
+    this.events.broadcast("snapshot", this.snapshot());
   }
 
   async probeIntelligence(): Promise<OpenVisioHealth> {
@@ -380,6 +399,7 @@ class Daemon {
       };
     }
     const envelope = parsed.data;
+    await this.sweepExpired();
 
     const prior = this.state.requestResults[envelope.requestId];
     if (prior) return prior;
@@ -395,6 +415,10 @@ class Daemon {
           details: { expectedSeq: envelope.expectedSeq, currentSeq: this.state.seq },
         },
       };
+    }
+
+    if (envelope.action.type === "recommend") {
+      return this.applyRecommend(envelope.requestId, envelope.action.input);
     }
 
     try {
@@ -437,6 +461,91 @@ class Daemon {
     }
   }
 
+  private async applyRecommend(
+    requestId: string,
+    input: { refresh?: boolean; limit?: number },
+  ): Promise<ActionResult> {
+    const session = this.state.session;
+    if (!session) {
+      return {
+        ok: false,
+        requestId,
+        seq: this.state.seq,
+        error: { code: "SESSION_NOT_FOUND", message: "No active wait session." },
+      };
+    }
+    if (!this.recommendation) {
+      return {
+        ok: false,
+        requestId,
+        seq: this.state.seq,
+        error: {
+          code: "INTELLIGENCE_UNAVAILABLE",
+          message:
+            "OpenVisio is not configured. Add an openvisio entry to ~/.sidequest/config.json.",
+        },
+      };
+    }
+
+    if (input.refresh) {
+      this.recommendation.invalidate(session.workspace);
+    }
+
+    try {
+      const outcome = await this.recommendation.recommend({
+        session,
+        preferences: this.state.preferences,
+        recentQuests: this.state.quests,
+        now: this.now(),
+        ...(input.limit !== undefined ? { limit: input.limit } : {}),
+      });
+      const keepIds = new Set(outcome.quests.map((quest) => quest.id));
+      const superseded = expireSupersededQuests(this.state.quests, session.id, keepIds);
+      const existingIds = new Set(superseded.quests.map((quest) => quest.id));
+      const additions = outcome.quests.filter((quest) => !existingIds.has(quest.id));
+      const quests = [...superseded.quests, ...additions].slice(0, 200);
+      this.state = {
+        ...this.state,
+        quests,
+        recommendationStatus: outcome.quests.length > 0 ? "ready" : "idle",
+        seq: this.state.seq + 1,
+      };
+      const snapshot = this.snapshot();
+      const success: ActionResult = {
+        ok: true,
+        requestId,
+        seq: this.state.seq,
+        summary: recommendationSummary(outcome),
+        snapshot,
+      };
+      this.state = {
+        ...this.state,
+        requestResults: this.cacheResult(requestId, success),
+      };
+      await this.persist();
+      this.events.broadcast("action-result", success);
+      this.events.broadcast("snapshot", this.snapshot());
+      return success;
+    } catch (error) {
+      const typed = toTypedError(error);
+      const failure: ActionResult = {
+        ok: false,
+        requestId,
+        seq: this.state.seq + 1,
+        error: typed,
+      };
+      this.state = {
+        ...this.state,
+        recommendationStatus: "error",
+        seq: this.state.seq + 1,
+        requestResults: this.cacheResult(requestId, failure),
+      };
+      await this.persist();
+      this.events.broadcast("snapshot", this.snapshot());
+      return failure;
+    }
+  }
+
   private cacheResult(requestId: string, result: ActionResult): Record<string, ActionResult> {
     const cached = { ...this.state.requestResults, [requestId]: result };
     const keys = Object.keys(cached);
@@ -474,6 +583,7 @@ class Daemon {
     if (
       url.pathname.startsWith("/api/") ||
       url.pathname === "/" ||
+      url.pathname === "/arcade" ||
       url.pathname.startsWith("/assets/")
     ) {
       if (!this.auth.authenticate(request)) {
@@ -488,6 +598,7 @@ class Daemon {
     }
 
     if (url.pathname === "/api/snapshot" && method === "GET") {
+      await this.sweepExpired();
       const sinceParam = url.searchParams.get("since");
       const since = sinceParam === null || sinceParam === "" ? Number.NaN : Number(sinceParam);
       if (Number.isInteger(since) && since === this.state.seq) {
@@ -549,7 +660,7 @@ class Daemon {
       return;
     }
 
-    if (url.pathname === "/" && method === "GET") {
+    if ((url.pathname === "/" || url.pathname === "/arcade") && method === "GET") {
       await this.serveAsset(response, "index.html", "text/html; charset=utf-8", true);
       return;
     }
@@ -618,16 +729,36 @@ class Daemon {
       this.server.close(() => resolvePromise());
       setTimeout(resolvePromise, 1000).unref();
     });
-    await removeRuntimeFile(this.paths.runtimeFile, process.pid);
+    await removeRuntimeFile(this.paths.runtimeFile(this.workspace), process.pid);
     await this.lock.release();
-    await this.globalLock.release();
     await this.logger.info("daemon.stopped");
   }
+}
+
+function isCodebaseIntelligencePort(value: IntelligencePort): value is CodebaseIntelligencePort {
+  const candidate = value as Partial<CodebaseIntelligencePort>;
+  return typeof candidate.hotspots === "function" && typeof candidate.context === "function";
+}
+
+function recommendationSummary(outcome: RecommendationOutcome): string {
+  const bits = [`Recommended ${outcome.quests.length} quest(s).`];
+  if (outcome.filteredCount > 0) bits.push(`${outcome.filteredCount} filtered for safety.`);
+  if (outcome.partial) bits.push("Some intelligence tools were unavailable.");
+  if (outcome.stale) bits.push("Using cached intelligence.");
+  return bits.join(" ");
 }
 
 const ASSET_TYPES: Record<string, string> = {
   "app.js": "text/javascript; charset=utf-8",
   "styles.css": "text/css; charset=utf-8",
+  "games/arcade.js": "text/javascript; charset=utf-8",
+  "games/rng.js": "text/javascript; charset=utf-8",
+  "games/snake.js": "text/javascript; charset=utf-8",
+  "games/game2048.js": "text/javascript; charset=utf-8",
+  "games/tetris.js": "text/javascript; charset=utf-8",
+  "games/pong.js": "text/javascript; charset=utf-8",
+  "games/breakout.js": "text/javascript; charset=utf-8",
+  "games/tictactoe.js": "text/javascript; charset=utf-8",
 };
 
 export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle> {

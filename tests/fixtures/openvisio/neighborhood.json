@@ -1,0 +1,15 @@
+{
+  "neighborhood": {
+    "files": ["src/parser.ts", "src/lexer.ts"],
+    "symbols": ["parse", "Lexer"],
+    "edges": [
+      {
+        "from": "src/parser.ts",
+        "to": "src/lexer.ts",
+        "kind": "import",
+        "path": "src/parser.ts",
+        "line": 2
+      }
+    ]
+  }
+}

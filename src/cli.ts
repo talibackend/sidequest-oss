@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 import { promises as fs } from "node:fs";
 import { resolve } from "node:path";
+import { buildInitConfig, supportedClients, type ClientName } from "./cli/init.js";
 import { ensureDaemon, fetchHealth, DaemonClient } from "./daemon/client.js";
 import { readRuntimeFile } from "./daemon/discovery.js";
 import { startDaemon } from "./daemon/server.js";
 import { SidequestError, toTypedError } from "./shared/errors.js";
-import { sidequestPaths } from "./store/paths.js";
+import { canonicalWorkspace, sidequestPaths } from "./store/paths.js";
 import { VERSION } from "./version.js";
 
 const HELP = `sideQuest — turn agent wait time into useful engineering work
@@ -33,6 +34,7 @@ web options:
   --no-open            Print the URL without opening a browser
 
 init options:
+  --client <name>      generic | claude-desktop | cursor | vscode (default: generic)
   --print              Print the example configuration instead of writing it
   --force              Overwrite an existing sidequest-mcp.json
 `;
@@ -109,15 +111,17 @@ async function runDaemon(flags: Map<string, string | boolean>): Promise<void> {
 
 async function runStatus(): Promise<number> {
   const paths = sidequestPaths();
-  const runtime = await readRuntimeFile(paths.runtimeFile);
+  const workspace = await canonicalWorkspace(process.cwd());
+  const runtimeFile = paths.runtimeFile(workspace);
+  const runtime = await readRuntimeFile(runtimeFile);
   if (!runtime) {
-    process.stdout.write("Daemon: not running\n");
+    process.stdout.write(`Daemon: not running for ${workspace}\n`);
     return 1;
   }
   const health = await fetchHealth(runtime);
   if (!health) {
     process.stdout.write(
-      `Daemon: stale runtime file at ${paths.runtimeFile} (pid ${runtime.pid}, port ${runtime.port})\n`,
+      `Daemon: stale runtime file at ${runtimeFile} (pid ${runtime.pid}, port ${runtime.port})\n`,
     );
     return 1;
   }
@@ -168,27 +172,35 @@ async function runDoctor(): Promise<number> {
   return 0;
 }
 
-const CLIENT_CONFIG = `${JSON.stringify(
-  {
-    mcpServers: {
-      sidequest: {
-        command: "npx",
-        args: ["-y", "sidequest-mcp"],
-        env: {},
-      },
-    },
-  },
-  null,
-  2,
-)}\n`;
-
 async function runInit(flags: Map<string, string | boolean>): Promise<void> {
-  const content = CLIENT_CONFIG;
-  if (flags.get("print")) {
-    process.stdout.write(content);
+  const requested = (stringFlag(flags, "client") ?? "generic") as ClientName;
+  if (!supportedClients().includes(requested)) {
+    throw new SidequestError(
+      "INVALID_INPUT",
+      `Unknown client ${requested}. Use one of: ${supportedClients().join(", ")}.`,
+    );
+  }
+  const config = buildInitConfig(requested);
+
+  if (flags.get("print") && requested === "generic") {
+    process.stdout.write(config.content);
     return;
   }
-  const target = resolve(process.cwd(), "sidequest-mcp.json");
+
+  if (requested !== "generic") {
+    process.stdout.write(
+      [
+        `Example configuration for ${config.client}:`,
+        `Target: ${config.path}`,
+        "",
+        config.content,
+        "Merge this entry into the client configuration yourself; sideQuest does not overwrite it.",
+      ].join("\n"),
+    );
+    return;
+  }
+
+  const target = resolve(process.cwd(), config.path);
   if (!flags.get("force")) {
     try {
       await fs.access(target);
@@ -201,7 +213,7 @@ async function runInit(flags: Map<string, string | boolean>): Promise<void> {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
   }
-  await fs.writeFile(target, content, { encoding: "utf8", mode: 0o644 });
+  await fs.writeFile(target, config.content, { encoding: "utf8", mode: 0o644 });
   process.stdout.write(
     `Wrote ${target}.\nMerge the mcpServers entry into your MCP client configuration.\n`,
   );

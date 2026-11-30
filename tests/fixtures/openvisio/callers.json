@@ -1,0 +1,10 @@
+{
+  "callers": [
+    {
+      "caller": "parseFile",
+      "callee": "parse",
+      "path": "src/cli.ts",
+      "line": 10
+    }
+  ]
+}

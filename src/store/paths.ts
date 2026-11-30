@@ -5,10 +5,11 @@ import { join, resolve } from "node:path";
 
 export interface SidequestPaths {
   home: string;
-  runtimeFile: string;
   configFile: string;
   logFile: string;
   workspaceDir(workspace: string): string;
+  /** Per-workspace daemon discovery file. */
+  runtimeFile(workspace: string): string;
 }
 
 export function resolveSidequestHome(env: NodeJS.ProcessEnv = process.env): string {
@@ -33,13 +34,15 @@ export function workspaceHash(workspace: string): string {
 
 export function sidequestPaths(home: string = resolveSidequestHome()): SidequestPaths {
   const resolvedHome = resolve(home);
+  const workspaceDir = (workspace: string): string =>
+    join(resolvedHome, "workspaces", workspaceHash(workspace));
   return {
     home: resolvedHome,
-    runtimeFile: join(resolvedHome, "runtime.json"),
     configFile: join(resolvedHome, "config.json"),
     logFile: join(resolvedHome, "logs", "daemon.log"),
-    workspaceDir(workspace: string): string {
-      return join(resolvedHome, "workspaces", workspaceHash(workspace));
+    workspaceDir,
+    runtimeFile(workspace: string): string {
+      return join(workspaceDir(workspace), "runtime.json");
     },
   };
 }

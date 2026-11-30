@@ -1,15 +1,19 @@
 import { SidequestError } from "../shared/errors.js";
 import { newId } from "../shared/ids.js";
-import type {
-  Action,
-  Alert,
-  Preferences,
-  Quest,
-  Session,
-  UpdatePreferencesPatch,
-} from "../shared/schema.js";
+import type { Action, Alert, Quest, Session } from "../shared/schema.js";
 import { validateWorkspace } from "../shared/validation.js";
-import { clonePreferences, type PersistedState } from "./state.js";
+import {
+  assertAgentStatusTransition,
+  assertAlertTransition,
+  assertQuestOwnership,
+  assertQuestTransition,
+  expireSessionQuests,
+  expireStaleQuests,
+  mergePreferences,
+  normalizeFilesInFlight,
+  resetPreferences,
+} from "../domain/transitions.js";
+import type { PersistedState } from "./state.js";
 
 export interface ApplyResult {
   state: PersistedState;
@@ -32,33 +36,26 @@ function requireQuest(state: PersistedState, questId: string): Quest {
   return quest;
 }
 
-function mergePreferences(current: Preferences, patch: UpdatePreferencesPatch): Preferences {
-  const next = clonePreferences(current);
-  if (patch.autoRecommend !== undefined) next.autoRecommend = patch.autoRecommend;
-  if (patch.autoPauseEnabled !== undefined) next.autoPauseEnabled = patch.autoPauseEnabled;
-  if (patch.pauseCategories !== undefined) {
-    next.pauseCategories = { ...next.pauseCategories, ...patch.pauseCategories };
-  }
-  if (patch.criticalAlwaysInterrupts !== undefined) {
-    next.criticalAlwaysInterrupts = patch.criticalAlwaysInterrupts;
-  }
-  if (patch.quietMode !== undefined) next.quietMode = patch.quietMode;
-  if (patch.notificationCadence !== undefined) {
-    next.notificationCadence = patch.notificationCadence;
-  }
-  if (patch.preferredQuestTypes !== undefined) {
-    next.preferredQuestTypes = [...patch.preferredQuestTypes];
-  }
-  if (patch.maxQuestMinutes !== undefined) next.maxQuestMinutes = patch.maxQuestMinutes;
-  if (patch.webPort !== undefined) next.webPort = patch.webPort;
-  if (patch.tuiTheme !== undefined) next.tuiTheme = patch.tuiTheme;
-  if (patch.alertSoundEnabled !== undefined) next.alertSoundEnabled = patch.alertSoundEnabled;
-  return next;
+function withQuest(state: PersistedState, quest: Quest): Quest[] {
+  return state.quests.map((candidate) => (candidate.id === quest.id ? quest : candidate));
 }
 
 /**
- * Pure-ish domain transition for Phase 0. It never touches the filesystem or
- * network; the daemon persists the returned state and increments the sequence.
+ * Expire recommended quests whose TTL has passed. The daemon calls this before
+ * actions and snapshots; it never silently changes a different session.
+ */
+export function sweepExpiredQuests(
+  state: PersistedState,
+  now: Date = new Date(),
+): { state: PersistedState; changed: boolean } {
+  const result = expireStaleQuests(state.quests, now);
+  if (!result.changed) return { state, changed: false };
+  return { state: { ...state, quests: result.quests }, changed: true };
+}
+
+/**
+ * Pure domain transition. It never touches the filesystem or network; the
+ * daemon persists the returned state and owns sequence increments.
  */
 export function applyAction(
   state: PersistedState,
@@ -81,12 +78,14 @@ export function applyAction(
       } catch {
         throw new SidequestError("INVALID_INPUT", "workspace must be an absolute path.");
       }
+      const filesInFlight = normalizeFilesInFlight(workspace, action.input.filesInFlight);
+      const status = action.input.status ?? "working";
       const session: Session = {
         id: newId("sess"),
         workspace,
-        status: action.input.status ?? "working",
+        status,
         startedAt: at,
-        filesInFlight: [...action.input.filesInFlight],
+        filesInFlight,
         engagement: "idle",
         lastActivityAt: at,
         ...(action.input.agentTaskId ? { agentTaskId: action.input.agentTaskId } : {}),
@@ -101,7 +100,7 @@ export function applyAction(
         state: {
           ...state,
           session,
-          recommendationStatus: "idle",
+          recommendationStatus: state.preferences.autoRecommend ? "pending" : "idle",
           quests: [],
         },
         summary: `Wait session started for ${workspace}.`,
@@ -111,10 +110,16 @@ export function applyAction(
 
     case "update_wait": {
       const session = requireSession(state);
-      const hasPatch = Object.keys(action.patch).length > 0;
-      if (!hasPatch) {
+      if (Object.keys(action.patch).length === 0) {
         throw new SidequestError("INVALID_INPUT", "update_wait requires at least one field.");
       }
+      if (action.patch.status !== undefined) {
+        assertAgentStatusTransition(session.status, action.patch.status);
+      }
+      const filesInFlight =
+        action.patch.filesInFlight === undefined
+          ? session.filesInFlight
+          : normalizeFilesInFlight(session.workspace, action.patch.filesInFlight);
       const nextSession: Session = {
         ...session,
         ...(action.patch.status !== undefined ? { status: action.patch.status } : {}),
@@ -124,9 +129,7 @@ export function applyAction(
         ...(action.patch.taskSummary !== undefined
           ? { taskSummary: action.patch.taskSummary }
           : {}),
-        ...(action.patch.filesInFlight !== undefined
-          ? { filesInFlight: [...action.patch.filesInFlight] }
-          : {}),
+        filesInFlight,
         lastActivityAt: at,
       };
       return {
@@ -137,12 +140,23 @@ export function applyAction(
     }
 
     case "end_wait": {
-      requireSession(state);
-      const completed = state.quests.filter((quest) => quest.status === "completed").length;
-      const skipped = state.quests.filter((quest) => quest.status === "skipped").length;
+      const session = requireSession(state);
+      const expired = expireSessionQuests(state.quests, session.id);
+      const completed = expired.quests.filter((quest) => quest.status === "completed").length;
+      const skipped = expired.quests.filter((quest) => quest.status === "skipped").length;
+      const expiredCount = expired.quests.filter(
+        (quest) => quest.sessionId === session.id && quest.status === "expired",
+      ).length;
       return {
-        state: { ...state, session: null, recommendationStatus: "idle", quests: [] },
-        summary: `Wait session ended. ${completed} quest(s) completed, ${skipped} skipped.`,
+        state: {
+          ...state,
+          session: null,
+          recommendationStatus: "idle",
+          quests: expired.quests,
+        },
+        summary:
+          `Wait session ended. ${completed} quest(s) completed, ${skipped} skipped, ` +
+          `${expiredCount} expired.`,
         changed: true,
       };
     }
@@ -151,22 +165,26 @@ export function applyAction(
       requireSession(state);
       throw new SidequestError(
         "INTELLIGENCE_UNAVAILABLE",
-        "The recommendation engine is not part of the Phase 0 foundation.",
+        "Recommendation generation is delivered in Phase 2 behind the intelligence port.",
       );
     }
 
     case "accept_quest": {
       const session = requireSession(state);
       const quest = requireQuest(state, action.questId);
-      if (quest.status !== "recommended") {
-        throw new SidequestError("INVALID_STATE", `Quest ${quest.id} cannot be accepted.`);
+      assertQuestOwnership(quest, session.id);
+      assertQuestTransition(quest.status, "accepted");
+      if (session.activeQuestId !== undefined && session.activeQuestId !== quest.id) {
+        throw new SidequestError(
+          "CONFLICT",
+          "Another quest is already active. Complete or skip it first.",
+          { activeQuestId: session.activeQuestId },
+        );
       }
       return {
         state: {
           ...state,
-          quests: state.quests.map((candidate) =>
-            candidate.id === quest.id ? { ...candidate, status: "accepted" } : candidate,
-          ),
+          quests: withQuest(state, { ...quest, status: "accepted", acceptedAt: at }),
           session: { ...session, engagement: "quest", activeQuestId: quest.id, lastActivityAt: at },
         },
         summary: `Accepted quest: ${quest.title}`,
@@ -177,22 +195,19 @@ export function applyAction(
     case "skip_quest": {
       const session = requireSession(state);
       const quest = requireQuest(state, action.questId);
-      if (quest.status !== "recommended" && quest.status !== "accepted") {
-        throw new SidequestError("INVALID_STATE", `Quest ${quest.id} cannot be skipped.`);
-      }
+      assertQuestOwnership(quest, session.id);
+      assertQuestTransition(quest.status, "skipped");
       const active = session.activeQuestId === quest.id;
       return {
         state: {
           ...state,
-          quests: state.quests.map((candidate) =>
-            candidate.id === quest.id
-              ? {
-                  ...candidate,
-                  status: "skipped",
-                  ...(action.reason ? { feedback: { reason: action.reason } } : {}),
-                }
-              : candidate,
-          ),
+          quests: withQuest(state, {
+            ...quest,
+            status: "skipped",
+            ...(action.reason
+              ? { feedback: { ...(quest.feedback ?? {}), reason: action.reason } }
+              : {}),
+          }),
           session: active
             ? { ...session, engagement: "idle", activeQuestId: undefined, lastActivityAt: at }
             : { ...session, lastActivityAt: at },
@@ -205,27 +220,23 @@ export function applyAction(
     case "complete_quest": {
       const session = requireSession(state);
       const quest = requireQuest(state, action.questId);
-      if (quest.status !== "accepted") {
-        throw new SidequestError("INVALID_STATE", `Quest ${quest.id} cannot be completed.`);
-      }
+      assertQuestOwnership(quest, session.id);
+      assertQuestTransition(quest.status, "completed");
       const active = session.activeQuestId === quest.id;
       return {
         state: {
           ...state,
-          quests: state.quests.map((candidate) =>
-            candidate.id === quest.id
-              ? {
-                  ...candidate,
-                  status: "completed",
-                  feedback: {
-                    ...(candidate.feedback ?? {}),
-                    ...(action.actualMinutes !== undefined
-                      ? { actualMinutes: action.actualMinutes }
-                      : {}),
-                  },
-                }
-              : candidate,
-          ),
+          quests: withQuest(state, {
+            ...quest,
+            status: "completed",
+            completedAt: at,
+            feedback: {
+              ...(quest.feedback ?? {}),
+              ...(action.actualMinutes !== undefined
+                ? { actualMinutes: action.actualMinutes }
+                : {}),
+            },
+          }),
           session: active
             ? { ...session, engagement: "idle", activeQuestId: undefined, lastActivityAt: at }
             : { ...session, lastActivityAt: at },
@@ -271,12 +282,10 @@ export function applyAction(
       if (!alert) {
         throw new SidequestError("INVALID_INPUT", `Alert ${action.alertId} does not exist.`);
       }
-      if (alert.status === "resolved") {
-        throw new SidequestError("INVALID_STATE", "A resolved alert cannot be dismissed.");
-      }
       if (alert.status === "dismissed") {
         return { state, summary: "Alert already dismissed.", changed: false };
       }
+      assertAlertTransition(alert.status, "dismissed");
       return {
         state: {
           ...state,
@@ -297,6 +306,7 @@ export function applyAction(
       if (alert.status === "resolved") {
         return { state, summary: "Alert already resolved.", changed: false };
       }
+      assertAlertTransition(alert.status, "resolved");
       return {
         state: {
           ...state,
@@ -311,12 +321,34 @@ export function applyAction(
 
     case "set_engagement": {
       const session = requireSession(state);
+      if (action.engagement === "quest") {
+        const active = session.activeQuestId
+          ? state.quests.find((quest) => quest.id === session.activeQuestId)
+          : undefined;
+        if (!active || active.status !== "accepted" || active.sessionId !== session.id) {
+          throw new SidequestError(
+            "INVALID_STATE",
+            "Quest engagement requires an accepted active quest.",
+          );
+        }
+      }
       return {
         state: {
           ...state,
-          session: { ...session, engagement: action.engagement, lastActivityAt: at },
+          session: {
+            ...session,
+            engagement: action.engagement,
+            ...(action.engagement === "quest" ? { activeGameId: undefined } : {}),
+            ...(action.engagement === "game" && action.gameId
+              ? { activeGameId: action.gameId }
+              : {}),
+            ...(action.engagement === "idle"
+              ? { activeQuestId: undefined, activeGameId: undefined }
+              : {}),
+            lastActivityAt: at,
+          },
         },
-        summary: `Engagement set to ${action.engagement}.`,
+        summary: `Engagement set to ${action.engagement}${action.gameId ? ` (${action.gameId})` : ""}.`,
         changed: true,
       };
     }
@@ -329,8 +361,19 @@ export function applyAction(
         );
       }
       return {
-        state: { ...state, preferences: mergePreferences(state.preferences, action.patch) },
+        state: {
+          ...state,
+          preferences: mergePreferences(state.preferences, action.patch),
+        },
         summary: "Preferences updated.",
+        changed: true,
+      };
+    }
+
+    case "reset_preferences": {
+      return {
+        state: { ...state, preferences: resetPreferences() },
+        summary: "Preferences reset to defaults.",
         changed: true,
       };
     }

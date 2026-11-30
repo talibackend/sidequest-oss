@@ -1,0 +1,8 @@
+{
+  "symbol": {
+    "name": "parse",
+    "kind": "function",
+    "path": "src/parser.ts",
+    "line": 42
+  }
+}

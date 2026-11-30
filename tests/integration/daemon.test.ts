@@ -2,6 +2,7 @@ import { promises as fs } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { ensureDaemon } from "../../src/daemon/client.js";
 import { startDaemon, type DaemonHandle } from "../../src/daemon/server.js";
 import { SidequestError } from "../../src/shared/errors.js";
 import { workspaceHash } from "../../src/store/paths.js";
@@ -299,7 +300,7 @@ describe("daemon local API", () => {
     expect(daemon.snapshot().seq).toBe(0);
   });
 
-  it("allows only one daemon per sideQuest home", async () => {
+  it("allows one daemon per workspace and several workspaces per home", async () => {
     const temp = await createTempWorkspace();
     const secondWorkspace = join(temp.root, "workspace-2");
     await fs.mkdir(secondWorkspace, { recursive: true });
@@ -310,16 +311,6 @@ describe("daemon local API", () => {
       probeOnStart: false,
     });
     cleanups.push(async () => temp.cleanup());
-    await expect(
-      startDaemon({
-        home: temp.home,
-        workspace: secondWorkspace,
-        intelligence: new FakeOpenVisio(),
-        probeOnStart: false,
-      }),
-    ).rejects.toMatchObject({ code: "CONFLICT" });
-    await first.close();
-
     const second = await startDaemon({
       home: temp.home,
       workspace: secondWorkspace,
@@ -327,7 +318,33 @@ describe("daemon local API", () => {
       probeOnStart: false,
     });
     cleanups.push(second.close);
+    expect(first.workspace).toBe(temp.workspace);
     expect(second.workspace).toBe(secondWorkspace);
+    expect(first.port).not.toBe(second.port);
+
+    const firstRuntime = join(
+      temp.home,
+      "workspaces",
+      workspaceHash(first.workspace),
+      "runtime.json",
+    );
+    const secondRuntime = join(
+      temp.home,
+      "workspaces",
+      workspaceHash(second.workspace),
+      "runtime.json",
+    );
+    await expect(fs.access(firstRuntime)).resolves.toBeUndefined();
+    await expect(fs.access(secondRuntime)).resolves.toBeUndefined();
+
+    const firstClient = await ensureDaemon({ home: temp.home, workspace: first.workspace });
+    const secondClient = await ensureDaemon({ home: temp.home, workspace: second.workspace });
+    expect(firstClient.runtime.pid).toBe(first.runtime.pid);
+    expect(secondClient.runtime.pid).toBe(second.runtime.pid);
+
+    await first.close();
+    await expect(fs.access(firstRuntime)).rejects.toThrow();
+    await expect(fs.access(secondRuntime)).resolves.toBeUndefined();
   });
 
   it("removes its runtime file on close and tolerates a stale file", async () => {
@@ -339,7 +356,12 @@ describe("daemon local API", () => {
       probeOnStart: false,
     });
     cleanups.push(async () => temp.cleanup());
-    const runtimePath = join(temp.home, "runtime.json");
+    const runtimePath = join(
+      temp.home,
+      "workspaces",
+      workspaceHash(temp.workspace),
+      "runtime.json",
+    );
     const runtime = JSON.parse(await fs.readFile(runtimePath, "utf8")) as {
       pid: number;
       port: number;

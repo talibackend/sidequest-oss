@@ -21,11 +21,17 @@
   "files": [
     "dist",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE",
     "docs/product.md",
     "docs/client-matrix.md",
     "docs/openvisio.md",
-    "docs/contract.md"
+    "docs/contract.md",
+    "docs/tui.md",
+    "docs/web.md",
+    "docs/arcade.md",
+    "docs/acceptance-report.md",
+    "docs/audits"
   ],
   "scripts": {
     "build": "node scripts/clean.mjs && tsc -p tsconfig.build.json && node scripts/copy-assets.mjs",
@@ -37,9 +43,11 @@
     "test:watch": "vitest",
     "check": "npm run lint && npm run typecheck && npm test && npm run build",
     "check:package": "npm run build && publint && attw --pack . --profile esm-only && node scripts/pack-consumer.mjs",
+    "validate:intelligence": "tsx scripts/validate-intelligence.mjs",
     "pack:dry": "npm pack --dry-run",
     "changeset": "changeset",
-    "prepack": "npm run build"
+    "prepack": "npm run build",
+    "eval:recommendations": "vitest run tests/eval/recommendation-eval.test.ts --reporter=verbose"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
