@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>sideQuest</title>
+    <link rel="stylesheet" href="/assets/styles.css" />
+  </head>
+  <body>
+    <header>
+      <p class="eyebrow">sideQuest</p>
+      <h1>Wait time, used well.</h1>
+      <p class="subtitle">
+        Local-only view of the wait session. Quests and the arcade arrive in later phases.
+      </p>
+      <p class="connection" id="connection" role="status" aria-live="polite">Connecting…</p>
+    </header>
+
+    <main>
+      <section aria-labelledby="session-heading" class="card">
+        <h2 id="session-heading">Session</h2>
+        <dl class="facts">
+          <div>
+            <dt>Status</dt>
+            <dd id="session-status">—</dd>
+          </div>
+          <div>
+            <dt>Workspace</dt>
+            <dd id="session-workspace">—</dd>
+          </div>
+          <div>
+            <dt>Engagement</dt>
+            <dd id="session-engagement">—</dd>
+          </div>
+          <div>
+            <dt>Started</dt>
+            <dd id="session-started">—</dd>
+          </div>
+        </dl>
+        <div class="actions">
+          <button type="button" id="start-wait">Start wait</button>
+          <button type="button" id="end-wait" class="secondary">End wait</button>
+          <button type="button" id="toggle-quiet" class="secondary">Toggle quiet mode</button>
+        </div>
+        <p class="message" id="message" role="status" aria-live="polite"></p>
+      </section>
+
+      <section aria-labelledby="health-heading" class="card">
+        <h2 id="health-heading">Health</h2>
+        <dl class="facts">
+          <div>
+            <dt>Daemon</dt>
+            <dd id="health-daemon">—</dd>
+          </div>
+          <div>
+            <dt>OpenVisio</dt>
+            <dd id="health-openvisio">—</dd>
+          </div>
+          <div>
+            <dt>State</dt>
+            <dd id="health-state">—</dd>
+          </div>
+          <div>
+            <dt>Alerts</dt>
+            <dd id="health-alerts">—</dd>
+          </div>
+          <div>
+            <dt>Sequence</dt>
+            <dd id="health-seq">—</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section aria-labelledby="alerts-heading" class="card">
+        <h2 id="alerts-heading">Alerts</h2>
+        <ul id="alert-list" class="alerts">
+          <li class="empty">No alerts.</li>
+        </ul>
+      </section>
+    </main>
+
+    <footer>
+      <p>
+        Authentication uses a one-time token exchanged for an HttpOnly cookie. This page binds to
+        127.0.0.1 and loads no remote assets.
+      </p>
+    </footer>
+
+    <script type="module" src="/assets/app.js"></script>
+  </body>
+</html>

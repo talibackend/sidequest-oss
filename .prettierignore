@@ -1,0 +1,8 @@
+dist/
+node_modules/
+package-lock.json
+coverage/
+.openvisio/
+docs/plans/
+human-engineering-arcade-auto-pause-smart-resume-prd.md
+CHANGELOG.md

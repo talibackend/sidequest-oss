@@ -1,0 +1,70 @@
+{
+  "name": "sidequest-mcp",
+  "version": "0.1.0",
+  "description": "Local-first MCP server that turns agent wait time into useful engineering work.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "sidequest-mcp": "./dist/cli.js"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "docs/product.md",
+    "docs/client-matrix.md",
+    "docs/openvisio.md",
+    "docs/contract.md"
+  ],
+  "scripts": {
+    "build": "node scripts/clean.mjs && tsc -p tsconfig.build.json && node scripts/copy-assets.mjs",
+    "clean": "node scripts/clean.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint . && prettier --check .",
+    "format": "prettier --write .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "check": "npm run lint && npm run typecheck && npm test && npm run build",
+    "check:package": "npm run build && publint && attw --pack . --profile esm-only && node scripts/pack-consumer.mjs",
+    "pack:dry": "npm pack --dry-run",
+    "changeset": "changeset",
+    "prepack": "npm run build"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@arethetypeswrong/cli": "^0.18.2",
+    "@changesets/cli": "^2.29.7",
+    "@eslint/js": "^9.39.2",
+    "@types/node": "^22.19.2",
+    "eslint": "^9.39.2",
+    "globals": "^17.14.0",
+    "node-pty": "^1.1.0",
+    "prettier": "^3.7.4",
+    "publint": "^0.3.16",
+    "tsx": "^4.21.0",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.50.0",
+    "vitest": "^3.2.4"
+  },
+  "keywords": [
+    "mcp",
+    "agent",
+    "productivity",
+    "openvisio",
+    "developer-tools"
+  ]
+}
